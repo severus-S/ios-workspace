@@ -10,6 +10,8 @@
 
 Responses 请求使用 `instructions`、`input` 和 `max_output_tokens`，设置中的思考强度转换为 `reasoning.effort`；“关闭思考”转换为 `none`，是否支持取决于所选模型。高级参数可以直接填写 Responses 原生字段。默认发送 `store: false`，不串联服务端对话。接口适配依据 [OpenAI 官方迁移说明](https://developers.openai.com/api/docs/guides/migrate-to-responses)。
 
+读取模型列表时会携带填写或已保存的 API Key。如果 `/models` 未返回有效列表，会再尝试同一服务的 `/v1/models`；手动填写的 `/model` 同样可尝试 `/v1/model`。两次尝试共用十秒截止时间，保留路径前缀和查询参数，已有 `/v1` 不重复添加。
+
 在线预测和万象语法增强默认均关闭。选择本地增强页的下载按钮才会下载约 420 MB 的万象 LTS 简体语法模型，下载验证成功后可以启用并保存。该模型独立运行，无需在线 API；本版仍使用雾凇词库。关闭增强后恢复普通雾凇方案。初次部署词库可能需要稍等片刻。
 
 个人设置、学习词库和可选模型保存在 `%APPDATA%\Gray-IME`。卸载可以使用 Windows 的“已安装的应用”，也可以执行 `install.cmd -Uninstall`；卸载会保留个人目录。微软拼音词库迁移、屏幕语境及真实在线模型效果尚未包含在本版验证范围内。
