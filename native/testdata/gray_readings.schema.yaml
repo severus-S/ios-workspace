@@ -1,0 +1,10 @@
+# 只用于编译独立读音反查表，不参与主输入方案的候选生成。
+schema:
+  schema_id: gray_readings
+  name: Gray-IME 验证读音表
+  version: '0.1'
+engine:
+  translators:
+    - table_translator
+translator:
+  dictionary: gray_readings

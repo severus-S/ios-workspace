@@ -1,0 +1,12 @@
+# 仅供协议与原生路径验证，不是正式拼音方案或真实效果基准。
+---
+name: gray_probe
+version: '0.1'
+sort: by_weight
+use_preset_vocabulary: false
+...
+流失	liu shi	1000
+刘氏	liu shi	800
+流式	liu shi	500
+接口	jie kou	1000
+先验包	xian yan bao	1000

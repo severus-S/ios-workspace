@@ -1,0 +1,35 @@
+schema:
+  schema_id: gray_probe
+  name: Gray-IME 原生验证词表
+  version: '0.1'
+switches:
+  - name: ascii_mode
+    reset: 0
+engine:
+  processors:
+    - speller
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - ascii_segmentor
+    - abc_segmentor
+    - fallback_segmentor
+  translators:
+    - script_translator
+    - lua_translator@gray_prediction_translator
+    - echo_translator
+  filters:
+    - lua_filter@gray_second_filter
+speller:
+  alphabet: abcdefghijklmnopqrstuvwxyz
+  delimiter: "'"
+translator:
+  dictionary: gray_probe
+  enable_user_dict: true
+  enable_sentence: true
+  enable_completion: true
+gray_prediction:
+  reading_dictionary: gray_readings
+menu:
+  page_size: 8

@@ -1,0 +1,137 @@
+package protocol
+
+import (
+	"errors"
+	"time"
+)
+
+const Version = 1
+const MaxSuggestions = 8
+
+// SceneKey 不包含按键版本，同一页面内的输入可以复用已完成的场景分析。
+type SceneKey struct {
+	Target string `json:"target"`
+	Epoch  uint64 `json:"epoch"`
+	Config string `json:"config"`
+}
+
+func (k SceneKey) Valid() bool { return k.Target != "" && k.Epoch > 0 && k.Config != "" }
+
+type Snapshot struct {
+	ID                 string   `json:"id"`
+	Session            string   `json:"session"`
+	FocusEpoch         uint64   `json:"focus_epoch"`
+	CompositionVersion uint64   `json:"composition_version"`
+	CandidateVersion   uint64   `json:"candidate_version"`
+	Input              string   `json:"input"`
+	Caret              int      `json:"caret"`
+	Schema             string   `json:"schema"`
+	Scene              SceneKey `json:"scene"`
+}
+
+type Candidate struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+}
+
+type PredictInput struct {
+	Snapshot   Snapshot    `json:"snapshot"`
+	Candidates []Candidate `json:"candidates"`
+	Context    string      `json:"context"`
+}
+
+// Proposal 是模型提议，只有原生宿主通过独立读音校验后才成为候选。
+type Proposal struct {
+	Text      string   `json:"text"`
+	Syllables []string `json:"syllables"`
+}
+
+type Suggestion struct {
+	CandidateID string    `json:"candidate_id,omitempty"`
+	Proposal    *Proposal `json:"proposal,omitempty"`
+}
+
+type Scene struct {
+	Topic     string     `json:"topic"`
+	Terms     []string   `json:"terms"`
+	Proposals []Proposal `json:"proposals"`
+}
+
+type Frame struct {
+	Key   SceneKey `json:"key"`
+	MIME  string   `json:"mime"`
+	Image []byte   `json:"image"`
+	TTLMS int      `json:"ttl_ms"`
+}
+
+type Request struct {
+	Version        int           `json:"version"`
+	ID             string        `json:"id"`
+	Kind           string        `json:"kind"`
+	DeadlineUnixMS int64         `json:"deadline_unix_ms"`
+	Predict        *PredictInput `json:"predict,omitempty"`
+	Frame          *Frame        `json:"frame,omitempty"`
+	CancelID       string        `json:"cancel_id,omitempty"`
+}
+
+type Response struct {
+	Version     int          `json:"version"`
+	ID          string       `json:"id"`
+	Status      string       `json:"status"`
+	Snapshot    *Snapshot    `json:"snapshot,omitempty"`
+	Suggestions []Suggestion `json:"suggestions,omitempty"`
+	Sequence    int          `json:"sequence"`
+	Scene       *Scene       `json:"scene,omitempty"`
+	SceneKey    *SceneKey    `json:"scene_key,omitempty"`
+	Cached      bool         `json:"cached"`
+	ElapsedMS   int64        `json:"elapsed_ms"`
+	Error       string       `json:"error,omitempty"`
+}
+
+func (r Request) Validate(now time.Time) error {
+	if r.Version != Version || r.ID == "" || len(r.ID) > 128 {
+		return errors.New("invalid_envelope")
+	}
+	if r.Kind == "cancel" {
+		if r.CancelID == "" {
+			return errors.New("missing_cancel_id")
+		}
+		return nil
+	}
+	if r.Kind == "clear_scene" {
+		return nil
+	}
+	if r.DeadlineUnixMS <= now.UnixMilli() {
+		return errors.New("expired")
+	}
+	if r.DeadlineUnixMS > now.Add(time.Minute).UnixMilli() {
+		return errors.New("invalid_deadline")
+	}
+	switch r.Kind {
+	case "predict":
+		if r.Predict == nil || r.Frame != nil {
+			return errors.New("invalid_predict")
+		}
+		p := r.Predict
+		s := p.Snapshot
+		if s.ID == "" || s.Session == "" || s.Schema == "" || s.FocusEpoch == 0 || s.CompositionVersion == 0 || s.CandidateVersion == 0 || s.Input == "" || len(s.Input) > 512 || s.Caret < 0 || s.Caret > len(s.Input) || !s.Scene.Valid() || len(p.Candidates) > 64 || len(p.Context) > 8192 {
+			return errors.New("invalid_snapshot")
+		}
+		seen := make(map[string]bool)
+		for _, c := range p.Candidates {
+			if c.ID == "" || seen[c.ID] || c.Text == "" || len(c.Text) > 2048 || c.Start < 0 || c.End <= c.Start || c.End > len(s.Input) {
+				return errors.New("invalid_candidate")
+			}
+			seen[c.ID] = true
+		}
+	case "scene":
+		if r.Frame == nil || r.Predict != nil || !r.Frame.Key.Valid() || r.Frame.TTLMS < 1 || r.Frame.TTLMS > 60000 {
+			return errors.New("invalid_frame")
+		}
+	default:
+		return errors.New("unknown_kind")
+	}
+	return nil
+}

@@ -1,0 +1,17 @@
+{
+  "librime": {
+    "version": "1.17.0",
+    "commit": "33e7814",
+    "url": "https://github.com/rime/librime/releases/download/1.17.0/rime-33e7814-Windows-msvc-x64.7z",
+    "sha256": "7478c7caa4ff6b37de86daba1f7ce4a994a4f5ba24872a820fb2b3a9b01fed15",
+    "license": "https://github.com/rime/librime/blob/33e7814/LICENSE"
+  },
+  "librime_lua": {"commit": "ec52e48", "source": "https://github.com/hchunhui/librime-lua/tree/ec52e48", "distribution": "included in the official librime artifact"},
+  "nlohmann_json": {
+    "version": "3.12.0",
+    "url": "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp",
+    "sha256": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63",
+    "license": "https://github.com/nlohmann/json/blob/v3.12.0/LICENSE.MIT"
+  },
+  "weasel_reference": {"commit": "d73f6295e8252ed2f7b9c12bae32e9001b1afdaa", "status": "reference only; not integrated or built"}
+}

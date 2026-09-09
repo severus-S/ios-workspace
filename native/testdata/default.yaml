@@ -1,0 +1,6 @@
+config_version: '0.1'
+schema_list:
+  - schema: gray_probe
+  - schema: gray_readings
+menu:
+  page_size: 8

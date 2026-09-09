@@ -1,0 +1,14 @@
+---
+name: gray_readings
+version: '0.1'
+sort: by_weight
+use_preset_vocabulary: false
+...
+显	xian	1000
+眼	yan	1000
+包	bao	1000
+闲	xian	800
+言	yan	800
+跑	pao	1000
+流	liu	1000
+逝	shi	1000

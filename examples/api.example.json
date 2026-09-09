@@ -1,0 +1,8 @@
+{
+  "endpoint": "https://api.example.invalid/v1/chat/completions",
+  "model": "填写用户选择的模型",
+  "api_key_env": "GRAY_IME_API_KEY",
+  "timeout_ms": 3000,
+  "max_output_tokens": 512,
+  "extra_body": {}
+}
