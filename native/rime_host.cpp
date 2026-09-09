@@ -35,9 +35,14 @@ RimeHost::RimeHost(const std::filesystem::path& data, const std::filesystem::pat
   if (!session_ || !api_->select_schema(session_, "gray_probe")) throw std::runtime_error("rime_schema_failed");
 }
 
+RimeHost::RimeHost(RimeApi* api, RimeSessionId session)
+    : api_(api), session_(session), owns_engine_(false), owner_(std::this_thread::get_id()) {}
+
 RimeHost::~RimeHost() {
-  if (session_) api_->destroy_session(session_);
-  if (api_) api_->finalize();
+  if (owns_engine_) {
+    if (session_) api_->destroy_session(session_);
+    if (api_) api_->finalize();
+  }
 }
 
 void RimeHost::CheckThread() const {
@@ -85,15 +90,24 @@ std::vector<Candidate> RimeHost::Candidates() {
   return result;
 }
 
-Json RimeHost::PredictRequest(const std::string& context) {
+void RimeHost::InputChanged() {
+  CheckThread();
+  Invalidate();
+  api_->set_property(session_, "gray_prediction", "cleared");
+}
+
+Json RimeHost::PredictRequest(const std::string& context, int timeout_ms) {
   CheckThread();
   api_->set_property(session_, "gray_prediction", "cleared");
   accepted_suggestions_ = Json::array();
   last_sequence_ = 0;
   const auto local = Candidates();
-  active_ = {{"id", "snapshot-"+std::to_string(++revision_)}, {"session", "probe"}, {"focus_epoch", focus_},
+  RIME_STRUCT(RimeStatus, status);
+  std::string schema;
+  if (api_->get_status(session_, &status)) { schema = status.schema_id ? status.schema_id : ""; api_->free_status(&status); }
+  active_ = {{"id", "snapshot-"+std::to_string(++revision_)}, {"session", std::to_string(session_)}, {"focus_epoch", focus_},
              {"composition_version", revision_}, {"candidate_version", revision_}, {"input", GetInput()},
-             {"caret", api_->get_caret_pos(session_)}, {"schema", "gray_probe"},
+             {"caret", api_->get_caret_pos(session_)}, {"schema", schema},
              {"scene", {{"target", "probe-window"}, {"epoch", focus_}, {"config", "fixture-v1"}}}};
   candidates_ = Json::array();
   origins_.clear();
@@ -103,7 +117,7 @@ Json RimeHost::PredictRequest(const std::string& context) {
     origins_.emplace(id, local[i]);
     candidates_.push_back({{"id", id}, {"text", local[i].text}, {"start", local[i].start}, {"end", local[i].end}});
   }
-  deadline_ms_ = input_event_ms_ + 3000;
+  deadline_ms_ = input_event_ms_ + timeout_ms;
   return {{"version", 1}, {"id", "request-"+std::to_string(revision_)}, {"kind", "predict"},
           {"deadline_unix_ms", deadline_ms_}, {"predict", {{"snapshot", active_}, {"candidates", candidates_}, {"context", context}}}};
 }

@@ -1,0 +1,262 @@
+#include <windows.h>
+#include <gdiplus.h>
+#include <WeaselIPC.h>
+#include <ResponseParser.h>
+#include "windows/assist_task.h"
+#include "windows/platform.h"
+#include "windows/tsf_probe.h"
+#include <chrono>
+#include <fstream>
+#include <future>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using gray::Json;
+void Require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
+struct Child {
+  PROCESS_INFORMATION process{};
+  ~Child() {
+    // 只回收本探针在隔离桌面中创建的进程，异常时也不遗留测试窗口。
+    if (process.hProcess && WaitForSingleObject(process.hProcess, 0) == WAIT_TIMEOUT) TerminateProcess(process.hProcess, 1);
+    if (process.hThread) CloseHandle(process.hThread);
+    if (process.hProcess) CloseHandle(process.hProcess);
+  }
+};
+void Launch(const std::filesystem::path& program, const std::wstring& arguments, const std::wstring& desktop, Child& child) {
+  auto command = gray::QuoteArgument(program.wstring()) + L" " + arguments;
+  STARTUPINFOW startup{sizeof(startup)};
+  startup.lpDesktop = const_cast<wchar_t*>(desktop.c_str());
+  startup.dwFlags = STARTF_USESHOWWINDOW; startup.wShowWindow = SW_HIDE;
+  Require(!!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, program.parent_path().c_str(), &startup, &child.process), "cannot_start_test_process");
+}
+Json Control(Json request) {
+  static int sequence = 0;
+  request["version"] = 1; request["id"] = "frontend-probe-" + std::to_string(++sequence);
+  std::promise<Json> promise; auto result = promise.get_future();
+  gray::AssistTask task(gray::AssistPipeName(), std::move(request), [&promise](Json response) { promise.set_value(std::move(response)); });
+  Require(result.wait_for(std::chrono::seconds(8)) == std::future_status::ready, "control_timeout");
+  auto response = result.get();
+  if (response.value("status", "") != "ok") throw std::runtime_error(response.dump());
+  return response;
+}
+struct Input {
+  weasel::Client client;
+  weasel::Context context;
+  weasel::Status status;
+  weasel::UIStyle style;
+  std::wstring commit;
+  void Read() {
+    commit.clear(); context.clear();
+    weasel::ResponseParser parser(&commit, &context, &status, nullptr, &style);
+    Require(client.GetResponseData(std::ref(parser)), "invalid_frontend_response");
+  }
+  void Key(int key) { Require(client.ProcessKeyEvent(weasel::KeyEvent(key, 0)), "key_not_handled"); Read(); }
+  void Type(const std::string& letters) { for (unsigned char c : letters) Key(c); }
+  void Clear() { client.ClearComposition(); client.FocusOut(); client.FocusIn(); }
+  Json Candidates() {
+    Json result = Json::array();
+    for (size_t i = 0; i < context.cinfo.candies.size(); ++i) result.push_back({{"text",gray::UTF8(context.cinfo.candies[i].str)},{"comment",gray::UTF8(context.cinfo.comments[i].str)}});
+    return result;
+  }
+  bool Wait(const std::wstring& word, DWORD milliseconds = 5000) {
+    const auto deadline = GetTickCount64()+milliseconds;
+    while (GetTickCount64() < deadline) {
+      Sleep(20);
+      if (!client.RefreshCandidates()) continue;
+      Read();
+      for (const auto& candidate : context.cinfo.candies) if (candidate.str == word) return true;
+    }
+    return false;
+  }
+};
+
+void CaptureWindow(HWND window, const std::filesystem::path& file) {
+  RECT rect{}; GetWindowRect(window, &rect);
+  HDC source = GetDC(window); HDC memory = CreateCompatibleDC(source);
+  HBITMAP bitmap = CreateCompatibleBitmap(source, rect.right-rect.left, rect.bottom-rect.top);
+  auto previous = SelectObject(memory, bitmap);
+  bool captured = !!PrintWindow(window, memory, 2);
+  SelectObject(memory, previous); DeleteDC(memory); ReleaseDC(window, source);
+  Require(captured, "settings_capture_failed");
+  Gdiplus::GdiplusStartupInput startup;
+  ULONG_PTR token = 0; Require(Gdiplus::GdiplusStartup(&token, &startup, nullptr) == Gdiplus::Ok, "image_encoder_failed");
+  {
+    Gdiplus::Bitmap image(bitmap, nullptr);
+    UINT count = 0, bytes = 0; Gdiplus::GetImageEncodersSize(&count, &bytes);
+    std::vector<BYTE> encoders(bytes);
+    auto records = reinterpret_cast<Gdiplus::ImageCodecInfo*>(encoders.data());
+    Gdiplus::GetImageEncoders(count, bytes, records);
+    bool saved = false;
+    for (UINT i = 0; i < count; ++i) if (wcscmp(records[i].MimeType, L"image/png") == 0) saved = image.Save(file.c_str(), &records[i].Clsid, nullptr) == Gdiplus::Ok;
+    Require(saved, "settings_capture_save_failed");
+  }
+  DeleteObject(bitmap); Gdiplus::GdiplusShutdown(token);
+}
+
+void CheckSettings(const std::filesystem::path& package, const std::filesystem::path& data, const std::wstring& desktop, Json& report) {
+  Child settings;
+  Launch(package/L"gray-settings.exe", L"--data-dir "+gray::QuoteArgument(data.wstring())+L" --pipe "+gray::QuoteArgument(gray::AssistPipeName()), desktop, settings);
+  HWND window = nullptr;
+  const auto deadline = GetTickCount64()+8000;
+  while (!window && GetTickCount64() < deadline) { window = FindWindowW(L"GrayIMESettingsWindow", nullptr); Sleep(30); }
+  Require(window != nullptr, "settings_window_missing");
+  DWORD owner = 0; GetWindowThreadProcessId(window, &owner);
+  Require(owner == settings.process.dwProcessId, "unexpected_settings_window");
+  auto field = [window](int id) { return GetDlgItem(window, id); };
+  wchar_t url[4096]{};
+  while (GetTickCount64() < deadline) { SendMessageW(field(102), WM_GETTEXT, 4096, reinterpret_cast<LPARAM>(url)); if (*url) break; Sleep(30); }
+  Require(*url != 0, "settings_did_not_load");
+  SendMessageW(window, WM_COMMAND, MAKEWPARAM(106, BN_CLICKED), reinterpret_cast<LPARAM>(field(106)));
+  while (SendMessageW(field(105), CB_GETCOUNT, 0, 0) != 2 && GetTickCount64() < deadline) Sleep(30);
+  Require(SendMessageW(field(105), CB_GETCOUNT, 0, 0) == 2, "model_list_ui_failed");
+  auto set = [&field](int id, const wchar_t* value) { SendMessageW(field(id), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(value)); };
+  set(105, L"fixture-manual"); set(108, L"3210"); set(109, L"640");
+  set(110, L"90"); set(111, L"300"); set(112, L"high");
+  SendMessageW(window, WM_COMMAND, MAKEWPARAM(112, CBN_EDITCHANGE), reinterpret_cast<LPARAM>(field(112)));
+  SendMessageW(field(113), BM_SETCHECK, BST_CHECKED, 0);
+  SendMessageW(window, WM_COMMAND, MAKEWPARAM(113, BN_CLICKED), reinterpret_cast<LPARAM>(field(113)));
+  SendMessageW(window, WM_COMMAND, MAKEWPARAM(115, BN_CLICKED), reinterpret_cast<LPARAM>(field(115)));
+  Json options;
+  for (int attempt = 0; attempt < 50; ++attempt) {
+    Sleep(30); options = Control({{"kind","config_get"}})["config"]["options"];
+    if (options.value("model", "") == "fixture-manual") break;
+  }
+  Require(options["model"] == "fixture-manual" && options["timeout_ms"] == 3210 && options["max_output_tokens"] == 640 && options["debounce_ms"] == 90 && options["context_chars"] == 300, "settings_ui_save_failed");
+  Require(options["extra_body"]["reasoning_effort"] == "high" && options["extra_body"]["thinking"]["type"] == "disabled", "thinking_controls_failed");
+  // 窗口只在本探针创建的桌面内显示，不切换用户正在使用的桌面。
+  ShowWindow(window, SW_SHOWNOACTIVATE); UpdateWindow(window); Sleep(100);
+  CaptureWindow(window, data/L"settings-preview.png");
+  SendMessageW(window, WM_COMMAND, MAKEWPARAM(202, BN_CLICKED), 0); Sleep(50);
+  CaptureWindow(window, data/L"settings-generation.png");
+  SendMessageW(window, WM_COMMAND, MAKEWPARAM(203, BN_CLICKED), 0); Sleep(50);
+  CaptureWindow(window, data/L"settings-advanced.png");
+  SendMessageW(window,WM_COMMAND,MAKEWPARAM(204,BN_CLICKED),0); Sleep(80);
+  CaptureWindow(window,data/L"settings-local.png");
+  Require(SendMessageW(field(301),BM_GETCHECK,0,0) == BST_UNCHECKED,"local_model_not_optional");
+  Require(!std::filesystem::exists(data/L"wanxiang-lts-zh-hans.gram"),"model_downloaded_without_request");
+  PostMessageW(window, WM_CLOSE, 0, 0);
+  Require(WaitForSingleObject(settings.process.hProcess, 4000) == WAIT_OBJECT_0, "settings_close_failed");
+  report["checks"].push_back({{"check","settings_model_list_custom_model_and_parameters"},{"options",options},{"screenshot",gray::UTF8((data/L"settings-preview.png").wstring())}});
+  std::cout << "settings_ui OK\n" << std::flush;
+}
+}
+
+int wmain(int argc, wchar_t** argv) {
+  if (argc != 4 && argc != 5) return 2;
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  const std::filesystem::path package = std::filesystem::absolute(argv[1]);
+  const std::filesystem::path data = std::filesystem::absolute(argv[2]);
+  const std::string endpoint = gray::UTF8(argv[3]);
+  Json report = {{"fixture",true},{"checks",Json::array()}};
+  std::filesystem::create_directories(data);
+  const auto desktop_name = L"GrayIME-QA-" + std::to_wstring(GetCurrentProcessId());
+  HDESK previous_desktop = GetThreadDesktop(GetCurrentThreadId());
+  HDESK desktop = CreateDesktopW(desktop_name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+  Child server;
+  int code = 1;
+  try {
+    Require(desktop && SetThreadDesktop(desktop), "private_desktop_failed");
+    SetEnvironmentVariableW(L"GRAY_IME_INSTANCE", desktop_name.c_str());
+    SetEnvironmentVariableW(L"GRAY_IME_DATA_DIR", data.c_str());
+    if (argc == 5 && std::wstring(argv[4]) == L"--settings-only") {
+      Launch(package/L"gray-assist.exe", L"--data-dir "+gray::QuoteArgument(data.wstring())+L" --pipe "+gray::QuoteArgument(gray::AssistPipeName()), desktop_name, server);
+      auto options = Control({{"kind","config_get"}})["config"]["options"];
+      options["enabled"] = true; options["api_url"] = endpoint; options["model"] = "fixture-fast";
+      Control({{"kind","config_save"},{"config_update",{{"options",options},{"key_action","replace"},{"api_key","fixture-only-not-a-real-key"}}}});
+      CheckSettings(package,data,desktop_name,report);
+      report["status"] = "ok"; report["scope"] = "settings"; code = 0;
+    } else {
+    Launch(package / L"GrayIMEServer.exe", L"", desktop_name, server);
+    std::ofstream(data/L"processes.json") << Json{{"probe_pid",GetCurrentProcessId()},{"server_pid",server.process.dwProcessId},{"desktop",gray::UTF8(desktop_name)}}.dump();
+    Input input;
+    const auto ready = GetTickCount64()+120000;
+    while (!input.client.Connect()) { Require(GetTickCount64() < ready, "frontend_start_timeout"); Require(WaitForSingleObject(server.process.hProcess, 0) == WAIT_TIMEOUT, "frontend_exited"); Sleep(100); }
+    input.client.StartSession(); input.Read(); input.client.FocusIn();
+    Require(input.client.Echo(), "frontend_session_failed");
+    const bool tsf_only = argc == 5 && std::wstring(argv[4]) == L"--tsf-only";
+    if (!tsf_only) {
+    input.Type("nihao");
+    Require(!input.context.cinfo.candies.empty() && input.context.cinfo.candies[0].str == L"你好", "offline_local_candidate_failed");
+    input.Key(' '); Require(input.commit == L"你好", "offline_space_commit_failed");
+    report["checks"].push_back({{"check","offline_input"},{"commit",gray::UTF8(input.commit)},{"schema",gray::UTF8(input.status.schema_id)}});
+    std::cout << "offline_input OK\n" << std::flush;
+
+    auto options = Control({{"kind","config_get"}})["config"]["options"];
+    options["enabled"] = true; options["api_url"] = endpoint; options["model"] = "fixture-fast";
+    Control({{"kind","config_save"},{"config_update",{{"options",options},{"key_action","replace"},{"api_key","fixture-only-not-a-real-key"}}}});
+    auto controller = FindWindowExW(HWND_MESSAGE, nullptr, L"GrayIMEPredictionController", nullptr);
+    Require(controller != nullptr, "prediction_controller_missing");
+    PostMessageW(controller, WM_APP+4212, 0, 0); Sleep(200);
+    input.Clear(); input.Type("liushi");
+    const auto local = input.Candidates();
+    Require(input.Wait(L"流式"), "context_prediction_timeout");
+    const auto predicted = input.Candidates();
+    Require(predicted[0]["text"] == local[0]["text"], "local_first_changed");
+    Require(predicted.size() > 1 && predicted[1]["text"] == "流式", "preferred_candidate_not_second");
+    input.Key('2'); Require(input.commit == L"流式", "reordered_commit_failed");
+    report["checks"].push_back({{"check","streamed_existing_candidate"},{"local",local},{"predicted",predicted},{"commit",gray::UTF8(input.commit)}});
+    std::cout << "streamed_existing_candidate OK\n" << std::flush;
+
+    input.Clear(); input.Type("lishi"); input.Key(' '); Require(input.commit == L"历史", "context_fixture_commit_failed");
+    input.Type("liushi");
+    Require(input.Wait(L"刘氏"), "changed_context_prediction_timeout");
+    Require(input.context.cinfo.candies.size() > 1 && input.context.cinfo.candies[1].str == L"刘氏", "context_not_used");
+    report["checks"].push_back({{"check","different_text_context"},{"predicted",input.Candidates()}});
+
+    input.Clear(); input.Type("liushim");
+    const auto prefix_local = input.Candidates();
+    Require(input.Wait(L"流式喵"), "new_word_prediction_timeout");
+    auto completed = input.Candidates();
+    Require(completed[0]["text"] == prefix_local[0]["text"], "new_word_changed_local_first");
+    Require(completed.size() > 1 && completed[1]["text"] == "流式喵", "new_word_not_inserted");
+    input.Key('2'); Require(input.commit == L"流式喵", "new_word_commit_failed");
+    report["checks"].push_back({{"check","new_word_prefix_completion"},{"local",prefix_local},{"predicted",completed},{"commit",gray::UTF8(input.commit)}});
+    std::cout << "new_word_prefix_completion OK\n" << std::flush;
+
+    input.Clear(); input.Type("liushi"); input.Key(ibus::Down);
+    const auto frozen = input.Candidates(); Sleep(500);
+    Require(!input.client.RefreshCandidates(), "navigation_did_not_freeze");
+    report["checks"].push_back({{"check","navigation_freezes_candidates"},{"candidates",frozen}});
+
+    CheckSettings(package, data, desktop_name, report);
+    } else {
+      auto options = Control({{"kind","config_get"}})["config"]["options"];
+      options["enabled"] = true; options["api_url"] = endpoint; options["model"] = "fixture-fast";
+      Control({{"kind","config_save"},{"config_update",{{"options",options},{"key_action","replace"},{"api_key","fixture-only-not-a-real-key"}}}});
+      auto controller = FindWindowExW(HWND_MESSAGE,nullptr,L"GrayIMEPredictionController",nullptr);
+      Require(controller != nullptr,"prediction_controller_missing");
+      PostMessageW(controller,WM_APP+4212,0,0); Sleep(200);
+    }
+    if (tsf_only || (argc == 5 && std::wstring(argv[4]) == L"--tsf")) {
+      report["checks"].push_back(gray::CheckInstalledTSF(package, data, CaptureWindow));
+      std::cout << "registered_TSF_RichEdit OK\n" << std::flush;
+    }
+
+    const auto pipe_path = L"\\\\.\\pipe\\" + gray::AssistPipeName();
+    HANDLE pipe = CreateFileW(pipe_path.c_str(), GENERIC_READ|GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    ULONG helper_id = 0;
+    Require(pipe != INVALID_HANDLE_VALUE && GetNamedPipeServerProcessId(pipe, &helper_id), "test_helper_identity_missing");
+    CloseHandle(pipe);
+    HANDLE helper = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE|SYNCHRONIZE, FALSE, helper_id);
+    wchar_t helper_path[32768]{}; DWORD length = 32768;
+    Require(helper && QueryFullProcessImageNameW(helper, 0, helper_path, &length) && std::filesystem::equivalent(helper_path, package/L"gray-assist.exe"), "unexpected_helper_process");
+    Require(!!TerminateProcess(helper, 0), "test_helper_stop_failed"); WaitForSingleObject(helper, 2000); CloseHandle(helper);
+    input.Clear(); const auto begin = GetTickCount64(); input.Type("nihao"); input.Key(' ');
+    Require(input.commit == L"你好", "helper_failure_broke_offline_input");
+    report["checks"].push_back({{"check","offline_after_helper_exit"},{"commit",gray::UTF8(input.commit)},{"elapsed_ms",GetTickCount64()-begin}});
+    input.client.EndSession(); input.client.ShutdownServer();
+    Require(WaitForSingleObject(server.process.hProcess, 5000) == WAIT_OBJECT_0, "server_shutdown_timeout");
+    report["status"] = "ok"; code = 0;
+    }
+  } catch (const std::exception& error) {
+    report["status"] = "failed"; report["error"] = error.what();
+    std::cerr << error.what() << '\n';
+    if (server.process.hProcess && WaitForSingleObject(server.process.hProcess, 0) == WAIT_TIMEOUT) TerminateProcess(server.process.hProcess, 1);
+  }
+  std::ofstream(data / "frontend-report.json") << report.dump(2) << '\n';
+  SetThreadDesktop(previous_desktop);
+  if (desktop) CloseDesktop(desktop);
+  std::cout << report.dump() << '\n';
+  return code;
+}

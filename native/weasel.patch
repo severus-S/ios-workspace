@@ -1,0 +1,1624 @@
+diff --git a/RimeWithWeasel/RimeWithWeasel.cpp b/RimeWithWeasel/RimeWithWeasel.cpp
+index 709cd7e..6623a00 100644
+--- a/RimeWithWeasel/RimeWithWeasel.cpp
++++ b/RimeWithWeasel/RimeWithWeasel.cpp
+@@ -1,4 +1,4 @@
+-﻿#include "stdafx.h"
++#include "stdafx.h"
+ #include <logging.h>
+ #include <RimeWithWeasel.h>
+ #include <StringAlgorithm.hpp>
+@@ -97,7 +97,7 @@ void RimeWithWeaselHandler::_Setup() {
+   weasel_traits.distribution_name = distribution_name.c_str();
+   weasel_traits.distribution_code_name = WEASEL_CODE_NAME;
+   weasel_traits.distribution_version = WEASEL_VERSION;
+-  weasel_traits.app_name = "rime.weasel";
++  weasel_traits.app_name = "rime.gray-ime";
+   std::string log_dir = WeaselLogPath().u8string();
+   weasel_traits.log_dir = log_dir.c_str();
+   rime_api->setup(&weasel_traits);
+@@ -144,9 +144,11 @@ void RimeWithWeaselHandler::Initialize() {
+     rime_api->config_close(&config);
+   }
+   m_last_schema_id.clear();
++  m_prediction = std::make_unique<gray::PredictionController>(rime_api, WeaselUserDataPath());
+ }
+ 
+ void RimeWithWeaselHandler::Finalize() {
++  m_prediction.reset();
+   m_active_session = 0;
+   m_disabled = true;
+   m_session_status_map.clear();
+@@ -188,6 +190,7 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
+   SessionStatus& session_status = new_session_status(ipc_id);
+   session_status.style = m_base_style;
+   session_status.session_id = session_id;
++  if (m_prediction) { m_prediction->Add(ipc_id, session_id); m_prediction->Focus(ipc_id, true); }
+   _ReadClientInfo(ipc_id, buffer);
+ 
+   RIME_STRUCT(RimeStatus, status);
+@@ -215,6 +218,7 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
+ }
+ 
+ DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
++  if (m_prediction) m_prediction->Remove(ipc_id);
+   if (m_ui)
+     m_ui->Hide();
+   if (m_disabled)
+@@ -269,6 +273,8 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
+   if (m_disabled)
+     return FALSE;
+   RimeSessionId session_id = to_session_id(ipc_id);
++  const bool release = !!(keyEvent.mask & ibus::Modifier::RELEASE_MASK);
++  if (m_prediction) m_prediction->BeforeKey(ipc_id, keyEvent.keycode, release, !!(keyEvent.mask & ((1 << 2) | (1 << 3))));
+   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
+                                        expand_ibus_modifier(keyEvent.mask));
+   // vim_mode when keydown only
+@@ -288,10 +294,12 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
+   _Respond(ipc_id, eat);
+   _UpdateUI(ipc_id);
+   m_active_session = ipc_id;
++  if (m_prediction) m_prediction->AfterKey(ipc_id, release);
+   return (BOOL)handled;
+ }
+ 
+ void RimeWithWeaselHandler::CommitComposition(WeaselSessionId ipc_id) {
++  if (m_prediction) m_prediction->Freeze(ipc_id);
+   DLOG(INFO) << "Commit composition: ipc_id = " << ipc_id;
+   if (m_disabled)
+     return;
+@@ -301,6 +309,7 @@ void RimeWithWeaselHandler::CommitComposition(WeaselSessionId ipc_id) {
+ }
+ 
+ void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
++  if (m_prediction) m_prediction->Focus(ipc_id, true);
+   DLOG(INFO) << "Clear composition: ipc_id = " << ipc_id;
+   if (m_disabled)
+     return;
+@@ -316,6 +325,7 @@ void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
+              << ", index = " << index;
+   if (m_disabled)
+     return;
++  if (m_prediction) m_prediction->Freeze(ipc_id);
+   rime_api->select_candidate_on_current_page(to_session_id(ipc_id), index);
+ }
+ 
+@@ -325,6 +335,7 @@ bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
+     EatLine eat) {
+   DLOG(INFO) << "highlight candidate on current page, ipc_id = " << ipc_id
+              << ", index = " << index;
++  if (m_prediction) m_prediction->Freeze(ipc_id);
+   bool res = rime_api->highlight_candidate_on_current_page(
+       to_session_id(ipc_id), index);
+   _Respond(ipc_id, eat);
+@@ -337,6 +348,7 @@ bool RimeWithWeaselHandler::ChangePage(bool backward,
+                                        EatLine eat) {
+   DLOG(INFO) << "change page, ipc_id = " << ipc_id
+              << (backward ? "backward" : "foreward");
++  if (m_prediction) m_prediction->Freeze(ipc_id);
+   bool res = rime_api->change_page(to_session_id(ipc_id), backward);
+   _Respond(ipc_id, eat);
+   _UpdateUI(ipc_id);
+@@ -344,6 +356,7 @@ bool RimeWithWeaselHandler::ChangePage(bool backward,
+ }
+ 
+ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
++  if (m_prediction) m_prediction->Focus(ipc_id, true);
+   DLOG(INFO) << "Focus in: ipc_id = " << ipc_id
+              << ", client_caps = " << client_caps;
+   if (m_disabled)
+@@ -353,6 +366,7 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
+ }
+ 
+ void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
++  if (m_prediction) m_prediction->Focus(ipc_id, false);
+   DLOG(INFO) << "Focus out: ipc_id = " << ipc_id;
+   if (m_ui)
+     m_ui->Hide();
+@@ -473,6 +487,7 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
+ }
+ 
+ void RimeWithWeaselHandler::StartMaintenance() {
++  if (m_prediction) m_prediction->Clear();
+   m_session_status_map.clear();
+   Finalize();
+   _UpdateUI(0);
+@@ -510,7 +525,7 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
+ }
+ 
+ bool RimeWithWeaselHandler::_IsDeployerRunning() {
+-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"GrayIMEDeployerMutex");
+   bool deployer_detected = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
+   if (hMutex) {
+     CloseHandle(hMutex);
+@@ -691,14 +706,14 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
+     else if (m_message_value == "failure") {
+       if (GetThreadUILanguage() ==
+           MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
+-        tips = L"有錯誤，請查看日誌 %TEMP%\\rime.weasel\\rime.weasel.*.INFO";
++        tips = L"有錯誤，請查看日誌 %TEMP%\\rime.gray-ime\\rime.weasel.*.INFO";
+       else if (GetThreadUILanguage() ==
+                MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED))
+-        tips = L"有错误，请查看日志 %TEMP%\\rime.weasel\\rime.weasel.*.INFO";
++        tips = L"有错误，请查看日志 %TEMP%\\rime.gray-ime\\rime.weasel.*.INFO";
+       else
+         tips =
+             L"There is an error, please check the logs "
+-            L"%TEMP%\\rime.weasel\\rime.weasel.*.INFO";
++            L"%TEMP%\\rime.gray-ime\\rime.weasel.*.INFO";
+     }
+   } else if (m_message_type == "schema") {
+     tips = /*L"【" + */ status.schema_name /* + L"】"*/;
+@@ -738,7 +753,12 @@ inline std::string _GetLabelText(const std::vector<Text>& labels,
+   return wtou8(std::wstring(buffer));
+ }
+ 
+-bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
++bool RimeWithWeaselHandler::RefreshCandidates(DWORD ipc_id, EatLine eat) {
++  if (m_disabled || !m_prediction || !m_prediction->Refresh(ipc_id)) return false;
++  return _Respond(ipc_id, eat, false);
++}
++
++bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat, bool include_commit) {
+   std::wstring body;
+   body.reserve(4096);
+   std::vector<const char*> actions;
+@@ -747,7 +767,8 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
+   SessionStatus& session_status = get_session_status(ipc_id);
+   RimeSessionId session_id = session_status.session_id;
+   RIME_STRUCT(RimeCommit, commit);
+-  if (rime_api->get_commit(session_id, &commit)) {
++  if (include_commit && rime_api->get_commit(session_id, &commit)) {
++    if (m_prediction && commit.text) m_prediction->Commit(ipc_id, commit.text);
+     actions.push_back("commit");
+     std::wstring commit_text_w = escape_string(u8tow(commit.text));
+     body.append(L"commit=").append(commit_text_w).append(L"\n");
+diff --git a/RimeWithWeasel/RimeWithWeasel.vcxproj b/RimeWithWeasel/RimeWithWeasel.vcxproj
+index ac5b0bf..9810008 100644
+--- a/RimeWithWeasel/RimeWithWeasel.vcxproj
++++ b/RimeWithWeasel/RimeWithWeasel.vcxproj
+@@ -1,4 +1,4 @@
+-﻿<?xml version="1.0" encoding="utf-8"?>
++<?xml version="1.0" encoding="utf-8"?>
+ <Project DefaultTargets="Build" ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+   <ItemGroup Label="ProjectConfigurations">
+     <ProjectConfiguration Include="Debug|ARM">
+@@ -260,6 +260,10 @@
+     </ClCompile>
+   </ItemDefinitionGroup>
+   <ItemGroup>
++    <ClCompile Include="$(SolutionDir)..\..\native\rime_host.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
++    <ClCompile Include="$(SolutionDir)..\..\native\windows\prediction_controller.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
++    <ClCompile Include="$(SolutionDir)..\..\native\windows\platform.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
++    <ClCompile Include="$(SolutionDir)..\..\native\windows\assist_task.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+     <ClCompile Include="RimeWithWeasel.cpp" />
+     <ClCompile Include="stdafx.cpp">
+       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
+diff --git a/RimeWithWeasel/WeaselUtility.cpp b/RimeWithWeasel/WeaselUtility.cpp
+index 9a07343..56d23a6 100644
+--- a/RimeWithWeasel/WeaselUtility.cpp
++++ b/RimeWithWeasel/WeaselUtility.cpp
+@@ -3,9 +3,12 @@
+ #include <string>
+ #include <WeaselUtility.h>
+ 
+-fs::path WeaselUserDataPath() {
++fs::path WeaselUserDataPath() {
++  wchar_t override_path[32768]{};
++  auto override_length = GetEnvironmentVariableW(L"GRAY_IME_DATA_DIR", override_path, 32768);
++  if (override_length && override_length < 32768) return fs::path(override_path);
+   WCHAR _path[MAX_PATH] = {0};
+-  const WCHAR KEY[] = L"Software\\Rime\\Weasel";
++  const WCHAR KEY[] = L"Software\\Gray-IME";
+   HKEY hKey;
+   LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
+   if (ret == ERROR_SUCCESS) {
+@@ -20,7 +23,7 @@ fs::path WeaselUserDataPath() {
+     }
+   }
+   // default location
+-  ExpandEnvironmentStringsW(L"%AppData%\\Rime", _path, _countof(_path));
++  ExpandEnvironmentStringsW(L"%AppData%\\Gray-IME", _path, _countof(_path));
+   return fs::path(_path);
+ }
+ 
+diff --git a/WeaselDeployer/Configurator.cpp b/WeaselDeployer/Configurator.cpp
+index 1502322..1fdfdff 100644
+--- a/WeaselDeployer/Configurator.cpp
++++ b/WeaselDeployer/Configurator.cpp
+@@ -1,4 +1,4 @@
+-﻿#include "stdafx.h"
++#include "stdafx.h"
+ #include "WeaselDeployer.h"
+ #include "Configurator.h"
+ #include "SwitcherSettingsDialog.h"
+@@ -42,7 +42,7 @@ void Configurator::Initialize() {
+   weasel_traits.distribution_name = distribution_name.c_str();
+   weasel_traits.distribution_code_name = WEASEL_CODE_NAME;
+   weasel_traits.distribution_version = WEASEL_VERSION;
+-  weasel_traits.app_name = "rime.weasel";
++  weasel_traits.app_name = "rime.gray-ime";
+   std::string log_dir = WeaselLogPath().u8string();
+   weasel_traits.log_dir = log_dir.c_str();
+   RimeApi* rime_api = rime_get_api();
+@@ -113,10 +113,11 @@ int Configurator::Run(bool installing) {
+   return 0;
+ }
+ 
+-int Configurator::UpdateWorkspace(bool report_errors) {
+-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
++int Configurator::UpdateWorkspace(bool report_errors) {
++  bool deployed = false;
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"GrayIMEDeployerMutex");
+   if (!hMutex) {
+-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
++    LOG(ERROR) << "Error creating GrayIMEDeployerMutex.";
+     return 1;
+   }
+   if (GetLastError() == ERROR_ALREADY_EXISTS) {
+@@ -141,24 +142,24 @@ int Configurator::UpdateWorkspace(bool report_errors) {
+   {
+     RimeApi* rime = rime_get_api();
+     // initialize default config, preset schemas
+-    rime->deploy();
++    deployed = !!rime->deploy();
+     // initialize weasel config
+-    rime->deploy_config_file("weasel.yaml", "config_version");
++    deployed = !!rime->deploy_config_file("weasel.yaml", "config_version") && deployed;
+   }
+ 
+   CloseHandle(hMutex);  // should be closed before resuming service.
+ 
+   if (client.Connect()) {
+     LOG(INFO) << "Resuming service.";
+-    client.EndMaintenance();
+-  }
+-  return 0;
+-}
++    client.EndMaintenance();
++  }
++  return deployed ? 0 : 1;
++}
+ 
+-int Configurator::DictManagement() {
+-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
++int Configurator::DictManagement() {
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"GrayIMEDeployerMutex");
+   if (!hMutex) {
+-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
++    LOG(ERROR) << "Error creating GrayIMEDeployerMutex.";
+     return 1;
+   }
+   if (GetLastError() == ERROR_ALREADY_EXISTS) {
+@@ -196,9 +197,9 @@ int Configurator::DictManagement() {
+ }
+ 
+ int Configurator::SyncUserData() {
+-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"GrayIMEDeployerMutex");
+   if (!hMutex) {
+-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
++    LOG(ERROR) << "Error creating GrayIMEDeployerMutex.";
+     return 1;
+   }
+   if (GetLastError() == ERROR_ALREADY_EXISTS) {
+diff --git a/WeaselDeployer/SwitcherSettingsDialog.cpp b/WeaselDeployer/SwitcherSettingsDialog.cpp
+index 587cbc7..7de1bce 100644
+--- a/WeaselDeployer/SwitcherSettingsDialog.cpp
++++ b/WeaselDeployer/SwitcherSettingsDialog.cpp
+@@ -1,4 +1,4 @@
+-﻿#include "stdafx.h"
++#include "stdafx.h"
+ #include "SwitcherSettingsDialog.h"
+ #include "Configurator.h"
+ #include <algorithm>
+@@ -116,7 +116,7 @@ LRESULT SwitcherSettingsDialog::OnGetSchemata(WORD, WORD, HWND hWndCtl, BOOL&) {
+   if (is_wow64())
+     hPath = _T("Software\\WOW6432Node\\Rime\\Weasel");
+   else
+-    hPath = _T("Software\\Rime\\Weasel");
++    hPath = _T("Software\\Gray-IME");
+   LSTATUS ret = RegOpenKey(HKEY_LOCAL_MACHINE, hPath.c_str(), &hKey);
+   if (ret == ERROR_SUCCESS) {
+     WCHAR value[MAX_PATH];
+diff --git a/WeaselDeployer/WeaselDeployer.cpp b/WeaselDeployer/WeaselDeployer.cpp
+index a578014..f15ef04 100644
+--- a/WeaselDeployer/WeaselDeployer.cpp
++++ b/WeaselDeployer/WeaselDeployer.cpp
+@@ -40,7 +40,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
+   CreateDirectory(WeaselUserDataPath().c_str(), NULL);
+ 
+   int ret = 0;
+-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerExclusiveMutex");
++  HANDLE hMutex = CreateMutex(NULL, TRUE, L"GrayIMEDeployerExclusiveMutex");
+   if (!hMutex) {
+     ret = 1;
+   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
+@@ -69,7 +69,7 @@ static int Run(LPTSTR lpCmdLine) {
+       MessageBox(NULL, msg, L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
+     } else {
+       MessageBox(NULL,
+-                 L"Usage: WeaselDeployer.exe [options]\n"
++                 L"Usage: GrayIMEDeployer.exe [options]\n"
+                  L"/? or /help		- Show this help message\n"
+                  L"/deploy		- Update Workspace\n"
+                  L"/dict		- Manage dictionary\n"
+diff --git a/WeaselDeployer/WeaselDeployer.vcxproj b/WeaselDeployer/WeaselDeployer.vcxproj
+index 88fbaa2..e5f0cf9 100644
+--- a/WeaselDeployer/WeaselDeployer.vcxproj
++++ b/WeaselDeployer/WeaselDeployer.vcxproj
+@@ -1,4 +1,4 @@
+-﻿<?xml version="1.0" encoding="utf-8"?>
++<?xml version="1.0" encoding="utf-8"?>
+ <Project DefaultTargets="Build" ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+   <ItemGroup Label="ProjectConfigurations">
+     <ProjectConfiguration Include="Debug|Win32">
+@@ -103,7 +103,7 @@
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;$(SolutionDir)\librime\build\lib\Debug;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <AdditionalDependencies>rime.lib;kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+-      <OutputFile>$(SolutionDir)output\Win32\$(ProjectName)$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\Win32\GrayIMEDeployer$(TargetExt)</OutputFile>
+       <LargeAddressAware>true</LargeAddressAware>
+     </Link>
+     <Manifest>
+@@ -126,7 +126,7 @@
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib64;$(BOOST_ROOT)\stage\lib;$(SolutionDir)\librime\build\lib\Debug;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <AdditionalDependencies>rime.lib;kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+-      <OutputFile>$(SolutionDir)output\$(ProjectName)$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\GrayIMEDeployer$(TargetExt)</OutputFile>
+     </Link>
+     <Manifest>
+       <EnableDpiAwareness>PerMonitorHighDPIAware</EnableDpiAwareness>
+@@ -140,7 +140,7 @@
+       <FunctionLevelLinking>true</FunctionLevelLinking>
+       <IntrinsicFunctions>true</IntrinsicFunctions>
+       <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+-      <AdditionalIncludeDirectories>$(SolutionDir)\include;$(BOOST_ROOT);$(SolutionDir)\librime\include</AdditionalIncludeDirectories>
++      <AdditionalIncludeDirectories>$(SolutionDir)\include;$(BOOST_ROOT);$(SolutionDir)\librime\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+       <AdditionalOptions>/Zc:threadSafeInit- %(AdditionalOptions)</AdditionalOptions>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+@@ -152,7 +152,7 @@
+       <OptimizeReferences>true</OptimizeReferences>
+       <AdditionalDependencies>rime.lib;%(AdditionalDependencies)</AdditionalDependencies>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;$(SolutionDir)\librime\build\lib\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+-      <OutputFile>$(SolutionDir)output\Win32\$(ProjectName)$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\Win32\GrayIMEDeployer$(TargetExt)</OutputFile>
+       <LargeAddressAware>true</LargeAddressAware>
+     </Link>
+     <Manifest>
+@@ -167,7 +167,7 @@
+       <FunctionLevelLinking>true</FunctionLevelLinking>
+       <IntrinsicFunctions>true</IntrinsicFunctions>
+       <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+-      <AdditionalIncludeDirectories>$(SolutionDir)\include;$(BOOST_ROOT);$(SolutionDir)\librime\include</AdditionalIncludeDirectories>
++      <AdditionalIncludeDirectories>$(SolutionDir)\include;$(BOOST_ROOT);$(SolutionDir)\librime\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+       <AdditionalOptions>/Zc:threadSafeInit- %(AdditionalOptions)</AdditionalOptions>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+@@ -179,7 +179,7 @@
+       <OptimizeReferences>true</OptimizeReferences>
+       <AdditionalDependencies>rime.lib;%(AdditionalDependencies)</AdditionalDependencies>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib64;$(BOOST_ROOT)\stage\lib;$(SolutionDir)\librime\build\lib\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+-      <OutputFile>$(SolutionDir)output\$(ProjectName)$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\GrayIMEDeployer$(TargetExt)</OutputFile>
+     </Link>
+     <Manifest>
+       <EnableDpiAwareness>PerMonitorHighDPIAware</EnableDpiAwareness>
+@@ -223,6 +223,7 @@
+   <ItemGroup>
+     <None Include="..\resource\weasel.ico" />
+   </ItemGroup>
++  <PropertyGroup><TargetName>GrayIMEDeployer</TargetName></PropertyGroup>
+   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+   <ImportGroup Label="ExtensionTargets">
+   </ImportGroup>
+diff --git a/WeaselIPC/Configurator.cpp b/WeaselIPC/Configurator.cpp
+index a16c4fa..7b1658a 100644
+--- a/WeaselIPC/Configurator.cpp
++++ b/WeaselIPC/Configurator.cpp
+@@ -14,7 +14,7 @@ Configurator::~Configurator() {}
+ 
+ void Configurator::Store(Deserializer::KeyType const& key,
+                          std::wstring const& value) {
+-  if (!m_pTarget->p_context || key.size() < 2)
++  if (!m_pTarget->p_config || key.size() < 2)
+     return;
+   bool bool_value = (!value.empty() && value != L"0");
+   if (key[1] == L"inline_preedit") {
+diff --git a/WeaselIPC/ContextUpdater.cpp b/WeaselIPC/ContextUpdater.cpp
+index 8d8c2f0..7517bdd 100644
+--- a/WeaselIPC/ContextUpdater.cpp
++++ b/WeaselIPC/ContextUpdater.cpp
+@@ -52,7 +52,7 @@ void ContextUpdater::_StoreText(Text& target,
+     if (k[2] == L"cursor") {
+       std::vector<std::wstring> vec;
+       split(vec, value, L",");
+-      if (vec.size() < 2)
++      if (vec.size() < 3)
+         return;
+ 
+       weasel::TextAttribute attr;
+diff --git a/WeaselIPC/WeaselClientImpl.cpp b/WeaselIPC/WeaselClientImpl.cpp
+index 26122ad..fdc5abf 100644
+--- a/WeaselIPC/WeaselClientImpl.cpp
++++ b/WeaselIPC/WeaselClientImpl.cpp
+@@ -96,7 +96,11 @@ bool ClientImpl::HighlightCandidateOnCurrentPage(size_t index) {
+   return ret != 0;
+ }
+ 
+-bool ClientImpl::ChangePage(bool backward) {
++bool ClientImpl::RefreshCandidates() {
++  return _Active() && _SendMessage(WEASEL_IPC_REFRESH_CANDIDATES, 0, session_id) != 0;
++}
++
++bool ClientImpl::ChangePage(bool backward) {
+   if (!_Active())
+     return false;
+   LRESULT ret = _SendMessage(WEASEL_IPC_CHANGE_PAGE, backward, session_id);
+@@ -240,9 +244,11 @@ bool Client::HighlightCandidateOnCurrentPage(size_t index) {
+   return m_pImpl->HighlightCandidateOnCurrentPage(index);
+ }
+ 
+-bool Client::ChangePage(bool backward) {
++bool Client::ChangePage(bool backward) {
+   return m_pImpl->ChangePage(backward);
+-}
++}
++
++bool Client::RefreshCandidates() { return m_pImpl->RefreshCandidates(); }
+ 
+ void Client::UpdateInputPosition(RECT const& rc) {
+   m_pImpl->UpdateInputPosition(rc);
+diff --git a/WeaselIPC/WeaselClientImpl.h b/WeaselIPC/WeaselClientImpl.h
+index 7602792..bf5594a 100644
+--- a/WeaselIPC/WeaselClientImpl.h
++++ b/WeaselIPC/WeaselClientImpl.h
+@@ -22,7 +22,8 @@ class ClientImpl {
+   bool ClearComposition();
+   bool SelectCandidateOnCurrentPage(size_t index);
+   bool HighlightCandidateOnCurrentPage(size_t index);
+-  bool ChangePage(bool backward);
++  bool ChangePage(bool backward);
++  bool RefreshCandidates();
+   void UpdateInputPosition(RECT const& rc);
+   void FocusIn();
+   void FocusOut();
+@@ -46,4 +47,4 @@ class ClientImpl {
+   PipeChannel<PipeMessage> channel;
+ };
+ 
+-}  // namespace weasel
+\ No newline at end of file
++}  // namespace weasel
+diff --git a/WeaselIPCServer/WeaselServerImpl.cpp b/WeaselIPCServer/WeaselServerImpl.cpp
+index 0c27644..3357544 100644
+--- a/WeaselIPCServer/WeaselServerImpl.cpp
++++ b/WeaselIPCServer/WeaselServerImpl.cpp
+@@ -70,6 +70,7 @@ LRESULT ServerImpl::OnCreate(UINT uMsg,
+                              BOOL& bHandled) {
+   // not neccessary...
+   ::SetWindowText(m_hWnd, WEASEL_IPC_WINDOW);
++  dispatch_->Bind(m_hWnd, WM_APP + 4210);
+   return 0;
+ }
+ 
+@@ -153,8 +154,9 @@ DWORD ServerImpl::OnCommand(WEASEL_IPC_COMMAND uMsg,
+ }
+ 
+ HWND ServerImpl::Start() {
+-  std::wstring instanceName = L"(WEASEL)Furandōru-Sukāretto-";
+-  instanceName += getUsername();
++  std::wstring instanceName = L"(GRAY-IME)Server-";
++  instanceName += getUsername();
++  instanceName += gray::InstanceSuffix();
+   HANDLE hMutexOneInstance = ::CreateMutex(NULL, FALSE, instanceName.c_str());
+   bool areYouOK = (::GetLastError() == ERROR_ALREADY_EXISTS ||
+                    ::GetLastError() == ERROR_ACCESS_DENIED);
+@@ -184,9 +186,18 @@ int ServerImpl::Run() {
+   // auto handler = boost::bind(&ServerImpl::HandlePipeMessage, this);
+   // auto listener = boost::bind(&PipeServer::Listen, channel.get(), handler);
+   //
+-  auto listener = [this](PipeMessage msg, PipeServer::Respond resp) -> void {
+-    std::lock_guard guard(g_api_mutex);
+-    HandlePipeMessage(msg, resp);
++  auto listener = [this](PipeMessage msg, PipeServer::Respond resp) -> void {
++    std::lock_guard guard(g_api_mutex);
++    std::wstring client_info;
++    if (msg.Msg == WEASEL_IPC_START_SESSION) {
++      auto data = reinterpret_cast<LPWSTR>(channel->ReceiveBuffer());
++      client_info.assign(data, wcsnlen(data, WEASEL_IPC_BUFFER_LENGTH));
++    }
++    // 请求缓冲区属于管道工作线程，显式复制后再切换到引擎线程。
++    dispatch_->Invoke([this, msg, resp, client_info = std::move(client_info)] {
++      client_info_ = client_info;
++      HandlePipeMessage(msg, resp);
++    });
+   };
+   pipeThread = std::make_unique<boost::thread>(
+       [this, &listener]() { channel->Listen(listener); });
+@@ -194,6 +205,7 @@ int ServerImpl::Run() {
+   CMessageLoop theLoop;
+   _Module.AddMessageLoop(&theLoop);
+   int nRet = theLoop.Run();
++  dispatch_->Close();
+   _Module.RemoveMessageLoop();
+   return nRet;
+ }
+@@ -204,13 +216,17 @@ DWORD ServerImpl::OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam) {
+   return m_pRequestHandler->FindSession(lParam);
+ }
+ 
++DWORD ServerImpl::OnRefreshCandidates(WEASEL_IPC_COMMAND, DWORD, DWORD session_id) {
++  return m_pRequestHandler && m_pRequestHandler->RefreshCandidates(session_id, [this](std::wstring& text) { *channel << text; return true; });
++}
++
+ DWORD ServerImpl::OnStartSession(WEASEL_IPC_COMMAND uMsg,
+                                  DWORD wParam,
+                                  DWORD lParam) {
+   if (!m_pRequestHandler)
+     return 0;
+   return m_pRequestHandler->AddSession(
+-      reinterpret_cast<LPWSTR>(channel->ReceiveBuffer()),
++      client_info_.data(),
+       [this](std::wstring& msg) -> bool {
+         *channel << msg;
+         return true;
+@@ -393,6 +409,7 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
+ 
+   MAP_PIPE_MSG_HANDLE(pipe_msg.Msg, pipe_msg.wParam, pipe_msg.lParam)
+   PIPE_MSG_HANDLE(WEASEL_IPC_ECHO, OnEcho)
++  PIPE_MSG_HANDLE(WEASEL_IPC_REFRESH_CANDIDATES, OnRefreshCandidates)
+   PIPE_MSG_HANDLE(WEASEL_IPC_START_SESSION, OnStartSession)
+   PIPE_MSG_HANDLE(WEASEL_IPC_END_SESSION, OnEndSession)
+   PIPE_MSG_HANDLE(WEASEL_IPC_PROCESS_KEY_EVENT, OnKeyEvent)
+diff --git a/WeaselIPCServer/WeaselServerImpl.h b/WeaselIPCServer/WeaselServerImpl.h
+index e826d06..221f589 100644
+--- a/WeaselIPCServer/WeaselServerImpl.h
++++ b/WeaselIPCServer/WeaselServerImpl.h
+@@ -6,7 +6,8 @@
+ #include <boost/thread.hpp>
+ #include <PipeChannel.h>
+ 
+-#include "SecurityAttribute.h"
++#include "SecurityAttribute.h"
++#include "windows/dispatch.h"
+ 
+ namespace weasel {
+ class PipeServer;
+@@ -28,7 +29,8 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
+   MESSAGE_HANDLER(WM_DWMCOLORIZATIONCOLORCHANGED, OnColorChange)
+   MESSAGE_HANDLER(WM_SETTINGCHANGE, OnColorChange)
+   MESSAGE_HANDLER(WM_COMMAND, OnCommand)
+-  MESSAGE_HANDLER(WM_WEASEL_SERVICE_NOTIFY, OnServiceNotifyMessage)
++  MESSAGE_HANDLER(WM_WEASEL_SERVICE_NOTIFY, OnServiceNotifyMessage)
++  MESSAGE_HANDLER(WM_APP + 4210, OnGrayDispatch)
+   END_MSG_MAP()
+ 
+   LRESULT OnColorChange(UINT uMsg,
+@@ -52,7 +54,9 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
+                                  LPARAM lParam,
+                                  BOOL& bHandled);
+   DWORD OnCommand(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
+-  DWORD OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
++  DWORD OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
++  DWORD OnRefreshCandidates(WEASEL_IPC_COMMAND, DWORD, DWORD session_id);
++  LRESULT OnGrayDispatch(UINT, WPARAM, LPARAM, BOOL&) { dispatch_->Drain(); return 0; }
+   DWORD OnStartSession(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
+   DWORD OnEndSession(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
+   DWORD OnKeyEvent(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
+@@ -106,7 +110,9 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
+   std::function<void()> m_trayRefreshCallback;
+   HMODULE m_hUser32Module;
+   SecurityAttribute sa;
+-  BOOL m_darkMode;
++  BOOL m_darkMode;
++  std::wstring client_info_;
++  std::shared_ptr<gray::DispatchQueue> dispatch_ = std::make_shared<gray::DispatchQueue>();
+ };
+ 
+ }  // namespace weasel
+diff --git a/WeaselServer/WeaselServer.cpp b/WeaselServer/WeaselServer.cpp
+index b4cf8b2..7f32292 100644
+--- a/WeaselServer/WeaselServer.cpp
++++ b/WeaselServer/WeaselServer.cpp
+@@ -1,4 +1,4 @@
+-﻿// WeaselServer.cpp : main source file for WeaselServer.exe
++﻿// WeaselServer.cpp : main source file for GrayIMEServer.exe
+ //
+ //	WTL MessageLoop 封装了消息循环. 实现了 getmessage/dispatchmessage....
+ 
+diff --git a/WeaselServer/WeaselServer.rc b/WeaselServer/WeaselServer.rc
+index 53fcadd45ddf3bd25a067c053c65aefe67d366fe..b7ae559c3270c13dde7b9f75da41e3ba0e3bd371 100644
+GIT binary patch
+delta 90
+zcmbQRiE-K{#tmPXSj!nQ8S*y&WU3b7b!RAINMxvF@MQ31aNS%l&Mb`~G?{U;f=L~k
+T(#iGW@ssCy@N5?G{KF3bn*td*
+
+delta 51
+zcmbQXiE+Xv#tmPXSQ8o27%DdZWU3aK%;(9oxk;Q!8qAnvBp?Q2Ol}g7+sx<5Apii=
+Coe)R>
+
+diff --git a/WeaselServer/WeaselServer.vcxproj b/WeaselServer/WeaselServer.vcxproj
+index 8b6b571..b18d6b0 100644
+--- a/WeaselServer/WeaselServer.vcxproj
++++ b/WeaselServer/WeaselServer.vcxproj
+@@ -1,4 +1,4 @@
+-﻿<?xml version="1.0" encoding="utf-8"?>
++<?xml version="1.0" encoding="utf-8"?>
+ <Project DefaultTargets="Build" ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+   <ItemGroup Label="ProjectConfigurations">
+     <ProjectConfiguration Include="Debug|ARM">
+@@ -170,7 +170,7 @@
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+       <TargetMachine>MachineX86</TargetMachine>
+-      <OutputFile>$(SolutionDir)\output\Win32\$(ProjectName).exe</OutputFile>
++      <OutputFile>$(SolutionDir)\output\Win32\GrayIMEServer.exe</OutputFile>
+       <LargeAddressAware>true</LargeAddressAware>
+     </Link>
+     <PostBuildEvent>
+@@ -216,7 +216,7 @@
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;$(SolutionDir)\librime\build\lib\Debug;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+-      <OutputFile>$(SolutionDir)\output\$(ProjectName).exe</OutputFile>
++      <OutputFile>$(SolutionDir)\output\GrayIMEServer.exe</OutputFile>
+     </Link>
+     <PostBuildEvent>
+       <Command>
+@@ -260,7 +260,7 @@
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+       <TargetMachine>MachineX64</TargetMachine>
+-      <OutputFile>$(SolutionDir)\output\$(ProjectName).exe</OutputFile>
++      <OutputFile>$(SolutionDir)\output\GrayIMEServer.exe</OutputFile>
+     </Link>
+     <Manifest>
+       <EnableDpiAwareness>PerMonitorHighDPIAware</EnableDpiAwareness>
+@@ -301,7 +301,7 @@
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;$(SolutionDir)\librime\build\lib\Debug;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+-      <OutputFile>$(SolutionDir)\output\$(ProjectName).exe</OutputFile>
++      <OutputFile>$(SolutionDir)\output\GrayIMEServer.exe</OutputFile>
+     </Link>
+   </ItemDefinitionGroup>
+   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+@@ -334,7 +334,7 @@
+     </ResourceCompile>
+     <Link>
+       <AdditionalDependencies>imm32.lib;usp10.lib;rime.lib;%(AdditionalDependencies)</AdditionalDependencies>
+-      <OutputFile>$(SolutionDir)\output\Win32\$(ProjectName).exe</OutputFile>
++      <OutputFile>$(SolutionDir)\output\Win32\GrayIMEServer.exe</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;$(SolutionDir)\librime\build\lib\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <SubSystem>Windows</SubSystem>
+       <TargetMachine>MachineX86</TargetMachine>
+@@ -380,7 +380,7 @@
+     </ResourceCompile>
+     <Link>
+       <AdditionalDependencies>imm32.lib;usp10.lib;rime.lib;%(AdditionalDependencies)</AdditionalDependencies>
+-      <OutputFile>$(SolutionDir)\output\$(ProjectName).exe</OutputFile>
++      <OutputFile>$(SolutionDir)\output\GrayIMEServer.exe</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;$(SolutionDir)\librime\build\lib\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <SubSystem>Windows</SubSystem>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+@@ -425,7 +425,7 @@
+     </ResourceCompile>
+     <Link>
+       <AdditionalDependencies>imm32.lib;usp10.lib;rime.lib;%(AdditionalDependencies)</AdditionalDependencies>
+-      <OutputFile>$(SolutionDir)\output\$(ProjectName).exe</OutputFile>
++      <OutputFile>$(SolutionDir)\output\GrayIMEServer.exe</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib64;$(BOOST_ROOT)\stage\lib;$(SolutionDir)\librime\build\lib\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+@@ -468,7 +468,7 @@
+     </ResourceCompile>
+     <Link>
+       <AdditionalDependencies>imm32.lib;usp10.lib;rime.lib;%(AdditionalDependencies)</AdditionalDependencies>
+-      <OutputFile>$(SolutionDir)\output\$(ProjectName).exe</OutputFile>
++      <OutputFile>$(SolutionDir)\output\GrayIMEServer.exe</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;$(SolutionDir)\librime\build\lib\Release;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>false</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+@@ -530,6 +530,7 @@
+     <Image Include="..\resource\full.ico" />
+     <Image Include="..\resource\half.ico" />
+   </ItemGroup>
++  <PropertyGroup><TargetName>GrayIMEServer</TargetName></PropertyGroup>
+   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+   <ImportGroup Label="ExtensionTargets">
+   </ImportGroup>
+diff --git a/WeaselServer/WeaselServerApp.cpp b/WeaselServer/WeaselServerApp.cpp
+index 6696b98..a6a3ffd 100644
+--- a/WeaselServer/WeaselServerApp.cpp
++++ b/WeaselServer/WeaselServerApp.cpp
+@@ -1,4 +1,4 @@
+-#include "stdafx.h"
++﻿#include "stdafx.h"
+ #include "WeaselServerApp.h"
+ #include <filesystem>
+ 
+@@ -17,7 +17,7 @@ int WeaselServerApp::Run() {
+     return -1;
+ 
+   // win_sparkle_set_appcast_url("http://localhost:8000/weasel/update/appcast.xml");
+-  win_sparkle_set_registry_path("Software\\Rime\\Weasel\\Updates");
++  win_sparkle_set_registry_path("Software\\Gray-IME\\Updates");
+   if (GetThreadUILanguage() ==
+       MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
+     win_sparkle_set_lang("zh-TW");
+@@ -26,7 +26,6 @@ int WeaselServerApp::Run() {
+     win_sparkle_set_lang("zh-CN");
+   else
+     win_sparkle_set_lang("en");
+-  win_sparkle_init();
+   m_ui.Create(m_server.GetHWnd());
+ 
+   m_handler->Initialize();
+@@ -42,7 +41,6 @@ int WeaselServerApp::Run() {
+   m_handler->Finalize();
+   m_ui.Destroy();
+   tray_icon.RemoveIcon();
+-  win_sparkle_cleanup();
+ 
+   return ret;
+ }
+@@ -52,24 +50,25 @@ void WeaselServerApp::SetupMenuHandlers() {
+   m_server.AddMenuHandler(ID_WEASELTRAY_QUIT,
+                           [this] { return m_server.Stop() == 0; });
+   m_server.AddMenuHandler(ID_WEASELTRAY_DEPLOY,
+-                          std::bind(execute, dir / L"WeaselDeployer.exe",
++                          std::bind(execute, dir / L"GrayIMEDeployer.exe",
+                                     std::wstring(L"/deploy")));
+   m_server.AddMenuHandler(
+       ID_WEASELTRAY_SETTINGS,
+-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring()));
++      std::bind(execute, dir / L"gray-settings.exe", std::wstring()));
+   m_server.AddMenuHandler(
+       ID_WEASELTRAY_DICT_MANAGEMENT,
+-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/dict")));
++      std::bind(execute, dir / L"GrayIMEDeployer.exe", std::wstring(L"/dict")));
+   m_server.AddMenuHandler(
+       ID_WEASELTRAY_SYNC,
+-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/sync")));
++      std::bind(execute, dir / L"GrayIMEDeployer.exe", std::wstring(L"/sync")));
+   m_server.AddMenuHandler(ID_WEASELTRAY_WIKI,
+                           std::bind(open, L"https://rime.im/docs/"));
+   m_server.AddMenuHandler(ID_WEASELTRAY_HOMEPAGE,
+                           std::bind(open, L"https://rime.im/"));
+   m_server.AddMenuHandler(ID_WEASELTRAY_FORUM,
+                           std::bind(open, L"https://rime.im/discuss/"));
+-  m_server.AddMenuHandler(ID_WEASELTRAY_CHECKUPDATE, check_update);
++  m_server.AddMenuHandler(ID_WEASELTRAY_CHECKUPDATE,
++      std::bind(execute, dir / L"gray-settings.exe", std::wstring()));
+   m_server.AddMenuHandler(ID_WEASELTRAY_INSTALLDIR, std::bind(explore, dir));
+   m_server.AddMenuHandler(ID_WEASELTRAY_USERCONFIG,
+                           std::bind(explore, WeaselUserDataPath()));
+diff --git a/WeaselServer/WeaselServerApp.h b/WeaselServer/WeaselServerApp.h
+index d5e32e0..6519043 100644
+--- a/WeaselServer/WeaselServerApp.h
++++ b/WeaselServer/WeaselServerApp.h
+@@ -1,4 +1,4 @@
+-#pragma once
++﻿#pragma once
+ 
+ #include "resource.h"
+ #include <resource.h>
+@@ -37,7 +37,7 @@ class WeaselServerApp {
+     // when checked manually, show testing versions too
+     std::string feed_url = GetCustomResource("ManualUpdateFeedURL", "APPCAST");
+     std::wstring channel{};
+-    auto ret = RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
++    auto ret = RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                                  L"UpdateChannel", channel);
+     if (!ret && channel == L"testing") {
+       feed_url = GetCustomResource("TestingManualUpdateFeedURL", "APPCAST");
+diff --git a/WeaselSetup/WeaselSetup.cpp b/WeaselSetup/WeaselSetup.cpp
+index cdaeb27..0e7e367 100644
+--- a/WeaselSetup/WeaselSetup.cpp
++++ b/WeaselSetup/WeaselSetup.cpp
+@@ -59,7 +59,7 @@ static int CustomInstall(bool installing) {
+   bool silent = false;
+   std::wstring user_dir;
+ 
+-  const WCHAR KEY[] = L"Software\\Rime\\Weasel";
++  const WCHAR KEY[] = L"Software\\Gray-IME";
+   HKEY hKey;
+   LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
+   if (ret == ERROR_SUCCESS) {
+@@ -139,13 +139,13 @@ static int CustomInstall(bool installing) {
+   if (_has_installed) {
+     std::wstring dir(install_dir());
+     std::thread th([dir]() {
+-      ShellExecuteW(NULL, NULL, (dir + L"\\WeaselServer.exe").c_str(), L"/q",
++      ShellExecuteW(NULL, NULL, (dir + L"\\GrayIMEServer.exe").c_str(), L"/q",
+                     NULL, SW_SHOWNORMAL);
+       Sleep(500);
+-      ShellExecuteW(NULL, NULL, (dir + L"\\WeaselServer.exe").c_str(), L"",
++      ShellExecuteW(NULL, NULL, (dir + L"\\GrayIMEServer.exe").c_str(), L"",
+                     NULL, SW_SHOWNORMAL);
+       Sleep(500);
+-      ShellExecuteW(NULL, NULL, (dir + L"\\WeaselDeployer.exe").c_str(),
++      ShellExecuteW(NULL, NULL, (dir + L"\\GrayIMEDeployer.exe").c_str(),
+                     L"/deploy", NULL, SW_SHOWNORMAL);
+     });
+     th.detach();
+@@ -205,44 +205,44 @@ static int Run(LPTSTR lpCmdLine) {
+   }
+ 
+   if (auto res = GetParamByPrefix(lpCmdLine, L"/userdir:")) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                           L"RimeUserDir", res, REG_SZ);
+   }
+ 
+   if (!wcscmp(L"/ls", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                           L"Language", L"chs", REG_SZ);
+   } else if (!wcscmp(L"/lt", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                           L"Language", L"cht", REG_SZ);
+   } else if (!wcscmp(L"/le", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                           L"Language", L"eng", REG_SZ);
+   }
+ 
+   if (!wcscmp(L"/eu", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel\\Updates",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Gray-IME\\Updates",
+                           L"CheckForUpdates", L"1", REG_SZ);
+   }
+   if (!wcscmp(L"/du", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel\\Updates",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Gray-IME\\Updates",
+                           L"CheckForUpdates", L"0", REG_SZ);
+   }
+ 
+   if (!wcscmp(L"/toggleime", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                           L"ToggleImeOnOpenClose", L"yes", REG_SZ);
+   }
+   if (!wcscmp(L"/toggleascii", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                           L"ToggleImeOnOpenClose", L"no", REG_SZ);
+   }
+   if (!wcscmp(L"/testing", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                           L"UpdateChannel", L"testing", REG_SZ);
+   }
+   if (!wcscmp(L"/release", lpCmdLine)) {
+-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                           L"UpdateChannel", L"release", REG_SZ);
+   }
+ 
+diff --git a/WeaselSetup/imesetup.cpp b/WeaselSetup/imesetup.cpp
+index a4ed501..273464f 100644
+--- a/WeaselSetup/imesetup.cpp
++++ b/WeaselSetup/imesetup.cpp
+@@ -27,7 +27,7 @@ typedef HRESULT(WINAPI* PTF_INSTALLLAYOUTORTIP)(LPCWSTR psz, DWORD dwFlags);
+ 
+ #define WEASEL_WER_KEY                            \
+   L"SOFTWARE\\Microsoft\\Windows\\Windows Error " \
+-  L"Reporting\\LocalDumps\\WeaselServer.exe"
++  L"Reporting\\LocalDumps\\GrayIMEServer.exe"
+ 
+ BOOL copy_file(const std::wstring& src, const std::wstring& dest) {
+   BOOL ret = CopyFile(src.c_str(), dest.c_str(), FALSE);
+@@ -401,7 +401,7 @@ int install(const std::wstring& profile, bool silent) {
+     return 1;
+   }
+ 
+-  const std::wstring executable = L"WeaselServer.exe";
++  const std::wstring executable = L"GrayIMEServer.exe";
+   ret = SetRegKeyValue(HKEY_LOCAL_MACHINE, WEASEL_REG_KEY, L"ServerExecutable",
+                        executable.c_str(), REG_SZ);
+   if (FAILED(HRESULT_FROM_WIN32(ret))) {
+@@ -411,7 +411,7 @@ int install(const std::wstring& profile, bool silent) {
+   }
+ 
+   // persist the installing profile so that uninstall removes the right one
+-  const WCHAR PROFILE_KEY[] = L"Software\\Rime\\Weasel";
++  const WCHAR PROFILE_KEY[] = L"Software\\Gray-IME";
+   ret = SetRegKeyValue(HKEY_CURRENT_USER, PROFILE_KEY, L"Profile",
+                        profile.c_str(), REG_SZ);
+   if (FAILED(HRESULT_FROM_WIN32(ret))) {
+@@ -472,7 +472,7 @@ int uninstall(bool silent) {
+   // 注销输入法
+   int retval = 0;
+ 
+-  const WCHAR KEY[] = L"Software\\Rime\\Weasel";
++  const WCHAR KEY[] = L"Software\\Gray-IME";
+   HKEY hKey;
+   std::wstring profile = L"hans";
+   LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
+@@ -517,7 +517,7 @@ int uninstall(bool silent) {
+ 
+   // delete WER register,
+   // "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error
+-  // Reporting\\LocalDumps\\WeaselServer.exe" no WOW64 redirect
++  // Reporting\\LocalDumps\\GrayIMEServer.exe" no WOW64 redirect
+ 
+   auto flag_wow64 = is_wow64() ? KEY_WOW64_64KEY : 0;
+   RegDeleteKeyEx(HKEY_LOCAL_MACHINE, WEASEL_WER_KEY, flag_wow64, 0);
+diff --git a/WeaselTSF/Compartment.cpp b/WeaselTSF/Compartment.cpp
+index 7f00d63..8328bca 100644
+--- a/WeaselTSF/Compartment.cpp
++++ b/WeaselTSF/Compartment.cpp
+@@ -93,6 +93,12 @@ BOOL WeaselTSF::_IsKeyboardDisabled() {
+   ITfContext* pContext = NULL;
+   BOOL fDisabled = FALSE;
+ 
++  const auto focused_window = _GetFocusedContextWindow();
++  wchar_t window_class[64]{};
++  if (focused_window && GetClassNameW(focused_window, window_class, 64) &&
++      (_wcsicmp(window_class, L"Edit") == 0 || _wcsnicmp(window_class, L"RichEdit", 8) == 0) &&
++      (GetWindowLongPtrW(focused_window, GWL_STYLE) & ES_PASSWORD)) return TRUE;
++
+   if ((_pThreadMgr->GetFocus(&pDocMgrFocus) != S_OK) ||
+       (pDocMgrFocus == NULL)) {
+     fDisabled = TRUE;
+diff --git a/WeaselTSF/EditSession.cpp b/WeaselTSF/EditSession.cpp
+index 1468e5b..e49237b 100644
+--- a/WeaselTSF/EditSession.cpp
++++ b/WeaselTSF/EditSession.cpp
+@@ -4,6 +4,7 @@
+ #include "ResponseParser.h"
+ 
+ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
++  _async_edit = false;
+   // get commit string from server
+   std::wstring commit;
+   weasel::Config config;
+diff --git a/WeaselTSF/Globals.cpp b/WeaselTSF/Globals.cpp
+index c5d28b9..3b80153 100644
+--- a/WeaselTSF/Globals.cpp
++++ b/WeaselTSF/Globals.cpp
+@@ -1,5 +1,6 @@
+ #include "stdafx.h"
+ #include "Globals.h"
++#include "windows/identity.h"
+ 
+ HINSTANCE g_hInst;
+ 
+@@ -7,33 +8,13 @@ LONG g_cRefDll = -1;
+ 
+ CRITICAL_SECTION g_cs;
+ 
+-// {A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A}
+-static const GUID c_clsidTextService = {
+-    0xa3f4cded,
+-    0xb1e9,
+-    0x41ee,
+-    {0x9c, 0xa6, 0x7b, 0x4d, 0xd, 0xe6, 0xcb, 0xa}};
++static const GUID c_clsidTextService = gray::TextServiceCLSID;
+ 
+-// {3D02CAB6-2B8E-4781-BA20-1C9267529467}
+-static const GUID c_guidProfile = {
+-    0x3d02cab6,
+-    0x2b8e,
+-    0x4781,
+-    {0xba, 0x20, 0x1c, 0x92, 0x67, 0x52, 0x94, 0x67}};
++static const GUID c_guidProfile = gray::TextServiceProfile;
+ 
+-// {341F9E3A-B8AD-499D-936C-48701E329FB2}
+-static const GUID c_guidLangBarItemButton = {
+-    0x341f9e3a,
+-    0xb8ad,
+-    0x499d,
+-    {0x93, 0x6c, 0x48, 0x70, 0x1e, 0x32, 0x9f, 0xb2}};
++static const GUID c_guidLangBarItemButton = gray::LanguageBarItem;
+ 
+-// {2AC87E79-3260-4B32-9DEA-F8390976C20B}
+-static const GUID c_guidDisplayAttributeInput = {
+-    0x2ac87e79,
+-    0x3260,
+-    0x4b32,
+-    {0x9d, 0xea, 0xf8, 0x39, 0x09, 0x76, 0xc2, 0x0b}};
++static const GUID c_guidDisplayAttributeInput = gray::InputDisplayAttribute;
+ 
+ #ifdef WEASEL_USING_OLDER_TSF_SDK
+ 
+diff --git a/WeaselTSF/KeyEventSink.cpp b/WeaselTSF/KeyEventSink.cpp
+index 6a18c13..1ddf57d 100644
+--- a/WeaselTSF/KeyEventSink.cpp
++++ b/WeaselTSF/KeyEventSink.cpp
+@@ -63,6 +63,7 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
+ }
+ 
+ STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
++  _gray_active = !!fForeground;
+   if (fForeground)
+     m_client.FocusIn();
+   else {
+diff --git a/WeaselTSF/LanguageBar.cpp b/WeaselTSF/LanguageBar.cpp
+index 41d8f0d..650479d 100644
+--- a/WeaselTSF/LanguageBar.cpp
++++ b/WeaselTSF/LanguageBar.cpp
+@@ -34,15 +34,7 @@ static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
+   }
+ }
+ 
+-static LPCWSTR GetWeaselRegName() {
+-  LPCWSTR WEASEL_REG_NAME_;
+-  if (is_wow64())
+-    WEASEL_REG_NAME_ = L"Software\\WOW6432Node\\Rime\\Weasel";
+-  else
+-    WEASEL_REG_NAME_ = L"Software\\Rime\\Weasel";
+ 
+-  return WEASEL_REG_NAME_;
+-}
+ 
+ static bool open(const std::wstring& path) {
+   return (uintptr_t)ShellExecuteW(NULL, L"open", path.c_str(), NULL, NULL,
+@@ -287,9 +279,9 @@ void CLangBarItemButton::SetLangbarStatus(DWORD dwStatus, BOOL fSet) {
+ }
+ 
+ std::wstring WeaselTSF::_GetRootDir() {
+-  std::wstring dir{};
+-  RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(), L"WeaselRoot", dir);
+-  return dir;
++  wchar_t path[32768]{};
++  const auto length = GetModuleFileNameW(g_hInst, path, 32768);
++  return length && length < 32768 ? fs::path(path).parent_path().wstring() : std::wstring();
+ }
+ 
+ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
+@@ -297,11 +289,10 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
+   switch (wID) {
+     case ID_WEASELTRAY_RERUN_SERVICE:
+     case ID_WEASELTRAY_INSTALLDIR:
+-      if (RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(),
+-                            L"WeaselRoot", dir) == ERROR_SUCCESS) {
++      if (!(dir = _GetRootDir()).empty()) {
+         if (wID == ID_WEASELTRAY_RERUN_SERVICE) {
+           std::thread th([dir]() {
+-            ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
++            ShellExecuteW(NULL, L"open", (dir + L"\\GrayIMEServer.exe").c_str(),
+                           NULL, dir.c_str(), SW_HIDE);
+           });
+           th.detach();
+@@ -310,11 +301,11 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
+       }
+       break;
+     case ID_WEASELTRAY_USERCONFIG:
+-      if (FAILED(RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
++      if (FAILED(RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                                    L"RimeUserDir", dir)) ||
+           dir.empty()) {
+         WCHAR _path[MAX_PATH] = {0};
+-        ExpandEnvironmentStringsW(L"%AppData%\\Rime", _path, _countof(_path));
++        ExpandEnvironmentStringsW(L"%AppData%\\Gray-IME", _path, _countof(_path));
+         dir = std::wstring(_path);
+       }
+       if (!dir.empty() && fs::exists(dir))
+diff --git a/WeaselTSF/Register.cpp b/WeaselTSF/Register.cpp
+index ec44839..d124279 100644
+--- a/WeaselTSF/Register.cpp
++++ b/WeaselTSF/Register.cpp
+@@ -1,4 +1,4 @@
+-#include "stdafx.h"
++﻿#include "stdafx.h"
+ #include "Register.h"
+ #include <strsafe.h>
+ #include <WeaselUtility.h>
+@@ -31,7 +31,7 @@ HKL FindIME(LANGID langid) {
+         ret = RegQueryValueExW(hSubKey, L"Ime File", NULL, &type, (LPBYTE)data,
+                                &size);
+         if (ret == ERROR_SUCCESS && type == REG_SZ &&
+-            _wcsicmp(data, L"weasel.ime") == 0)
++            _wcsicmp(data, L"grayime.ime") == 0)
+           hKL = (HKL)id;
+       }
+       RegCloseKey(hSubKey);
+@@ -67,7 +67,7 @@ BOOL RegisterProfiles() {
+ 
+   const auto text_service_desc = get_weasel_ime_name();
+   const WCHAR* text_service_desc_str = text_service_desc.c_str();
+-  ULONG text_service_desc_len = text_service_desc.size() * sizeof(wchar_t);
++  ULONG text_service_desc_len = static_cast<ULONG>(text_service_desc.size());
+ 
+   WCHAR achIconFile[MAX_PATH];
+   ULONG cchIconFile =
+@@ -77,7 +77,7 @@ BOOL RegisterProfiles() {
+     return pInputProcessorProfileMgr->RegisterProfile(
+         c_clsidTextService, langId, c_guidProfile, text_service_desc_str,
+         text_service_desc_len, achIconFile, cchIconFile, TEXTSERVICE_ICON_INDEX,
+-        hkl, 0, enable, 0);
++        hkl, 0, FALSE, 0);
+   };
+ 
+   const auto hkl_hans = FindIME(TEXTSERVICE_LANGID_HANS);
+diff --git a/WeaselTSF/Server.cpp b/WeaselTSF/Server.cpp
+index e9a3633..8238c3e 100644
+--- a/WeaselTSF/Server.cpp
++++ b/WeaselTSF/Server.cpp
+@@ -79,6 +79,7 @@ static void BuildGlobalObjects() {
+ }
+ 
+ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppvObject) {
++  if (!IsEqualCLSID(rclsid, c_clsidTextService)) { *ppvObject = nullptr; return CLASS_E_CLASSNOTAVAILABLE; }
+   if (g_classFactory == NULL) {
+     EnterCriticalSection(&g_cs);
+     if (g_classFactory == NULL)
+diff --git a/WeaselTSF/ThreadMgrEventSink.cpp b/WeaselTSF/ThreadMgrEventSink.cpp
+index cc49a0f..f81ec3f 100644
+--- a/WeaselTSF/ThreadMgrEventSink.cpp
++++ b/WeaselTSF/ThreadMgrEventSink.cpp
+@@ -11,6 +11,10 @@ STDMETHODIMP WeaselTSF::OnUninitDocumentMgr(ITfDocumentMgr* pDocMgr) {
+ 
+ STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
+                                    ITfDocumentMgr* pDocMgrPrevFocus) {
++  if (pDocMgrFocus != pDocMgrPrevFocus) {
++    m_client.FocusOut();
++    if (pDocMgrFocus) m_client.FocusIn();
++  }
+   _InitTextEditSink(pDocMgrFocus);
+ 
+   com_ptr<ITfDocumentMgr> pCandidateListDocumentMgr;
+diff --git a/WeaselTSF/WeaselTSF.cpp b/WeaselTSF/WeaselTSF.cpp
+index 53290b0..1e42788 100644
+--- a/WeaselTSF/WeaselTSF.cpp
++++ b/WeaselTSF/WeaselTSF.cpp
+@@ -1,4 +1,4 @@
+-﻿#include "stdafx.h"
++#include "stdafx.h"
+ 
+ #include <WeaselIPCData.h>
+ #include <thread>
+@@ -38,6 +38,7 @@ WeaselTSF::WeaselTSF() {
+ }
+ 
+ WeaselTSF::~WeaselTSF() {
++  _UninitGrayUpdates();
+   DllRelease();
+ }
+ 
+@@ -97,6 +98,8 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
+ }
+ 
+ STDMETHODIMP WeaselTSF::Deactivate() {
++  _UninitGrayUpdates();
++  _gray_active = false;
+   m_client.EndSession();
+ 
+   _InitTextEditSink(com_ptr<ITfDocumentMgr>());
+@@ -161,8 +164,9 @@ STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
+   if (!_InitThreadFocusSink())
+     goto ExitError;
+ 
+-  _EnsureServerConnected();
+-
++  _EnsureServerConnected();
++  _gray_active = pDocMgrFocus != nullptr;
++  _InitGrayUpdates();
+   return S_OK;
+ 
+ ExitError:
+@@ -171,8 +175,9 @@ ExitError:
+ }
+ 
+ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
++  _gray_active = true;
+   std::wstring _ToggleImeOnOpenClose{};
+-  RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
++  RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                     L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);
+   _isToOpenClose = (_ToggleImeOnOpenClose == L"yes");
+   if (m_client.Echo()) {
+@@ -184,7 +189,9 @@ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
+   }
+   return S_OK;
+ }
+-STDMETHODIMP WeaselTSF::OnKillThreadFocus() {
++STDMETHODIMP WeaselTSF::OnKillThreadFocus() {
++  _gray_active = false;
++  m_client.FocusOut();
+   _AbortComposition();
+   return S_OK;
+ }
+@@ -234,49 +241,20 @@ void WeaselTSF::_Reconnect() {
+   }
+ }
+ 
+-static unsigned int retry = 0;
+-
+ bool WeaselTSF::_EnsureServerConnected() {
+-  if (!m_client.Echo()) {
+-    _Reconnect();
+-    retry++;
+-    if (retry >= 6) {
+-      HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerExclusiveMutex");
+-      const auto count_server_process = []() -> int {
+-        int count = 0;
+-        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+-        if (snap == INVALID_HANDLE_VALUE)
+-          return 0;
+-        PROCESSENTRY32 pe;
+-        pe.dwSize = sizeof(pe);
+-        if (Process32First(snap, &pe)) {
+-          do {
+-            if (_wcsicmp(pe.szExeFile, L"WeaselServer.exe") == 0)
+-              count++;
+-          } while (Process32Next(snap, &pe));
+-        }
+-        CloseHandle(snap);
+-        return count;
+-      };
+-      if (!m_client.Echo() && GetLastError() != ERROR_ALREADY_EXISTS &&
+-          !count_server_process()) {
+-        std::wstring dir = _GetRootDir();
+-        std::thread th([dir, this]() {
+-          ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
+-                        NULL, dir.c_str(), SW_HIDE);
+-          // wait 500ms, then reconnect
+-          std::this_thread::sleep_for(std::chrono::milliseconds(500));
+-          _Reconnect();
+-        });
+-        th.detach();
+-      }
+-      if (hMutex) {
+-        CloseHandle(hMutex);
+-      }
+-      retry = 0;
++  if (m_client.Echo()) return true;
++  _Reconnect();
++  if (m_client.Echo()) return true;
++  const auto now = GetTickCount64();
++  if (now >= _gray_next_launch) {
++    _gray_next_launch = now + 2000;
++    const auto program = _GetRootDir() + L"\\GrayIMEServer.exe";
++    STARTUPINFOW startup{sizeof(startup)};
++    startup.dwFlags = STARTF_USESHOWWINDOW; startup.wShowWindow = SW_HIDE;
++    PROCESS_INFORMATION process{};
++    if (CreateProcessW(program.c_str(), nullptr, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
++      CloseHandle(process.hThread); CloseHandle(process.hProcess);
+     }
+-    return (m_client.Echo() != 0);
+-  } else {
+-    return true;
+   }
++  return false;
+ }
+diff --git a/WeaselTSF/WeaselTSF.h b/WeaselTSF/WeaselTSF.h
+index 1fc29cd..532126f 100644
+--- a/WeaselTSF/WeaselTSF.h
++++ b/WeaselTSF/WeaselTSF.h
+@@ -155,7 +155,14 @@ class WeaselTSF : public ITfTextInputProcessorEx,
+                         bool* const next,
+                         bool* const scroll_next);
+ 
+- private:
++ private:
++  void _InitGrayUpdates();
++  void _UninitGrayUpdates();
++  void _PollGrayUpdates();
++  static LRESULT CALLBACK _GrayWindowProc(HWND, UINT, WPARAM, LPARAM);
++  HWND _gray_window = nullptr;
++  bool _gray_polling = false, _gray_active = false;
++  ULONGLONG _gray_next_launch = 0;
+   /* ui callback functions private */
+   void _SelectCandidateOnCurrentPage(const size_t index);
+   void _HandleMouseHoverEvent(const size_t index);
+diff --git a/WeaselTSF/WeaselTSF.rc b/WeaselTSF/WeaselTSF.rc
+index 648bad1d09558829b6f53d375e5469e239cdf6c2..e82a6df2255498f597220d4a4a60605204781102 100644
+GIT binary patch
+delta 18
+Zcmdl~v#DkS7ZYnaLncGsW_~7R8vsCT1&;s#
+
+delta 18
+Zcmdl~v#DkS7ZYnDLmETHW_~7R8vsAF1%Lnm
+
+diff --git a/WeaselTSF/WeaselTSF.vcxproj b/WeaselTSF/WeaselTSF.vcxproj
+index 3257ea6..dfc8a0f 100644
+--- a/WeaselTSF/WeaselTSF.vcxproj
++++ b/WeaselTSF/WeaselTSF.vcxproj
+@@ -1,4 +1,4 @@
+-﻿<?xml version="1.0" encoding="utf-8"?>
++<?xml version="1.0" encoding="utf-8"?>
+ <Project DefaultTargets="Build" ToolsVersion="14.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+   <ItemGroup Label="ProjectConfigurations">
+     <ProjectConfiguration Include="Debug|ARM">
+@@ -176,7 +176,7 @@
+       <LanguageStandard>stdcpp17</LanguageStandard>
+     </ClCompile>
+     <Link>
+-      <OutputFile>$(SolutionDir)output\weasel$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\$(TargetName)$(TargetExt)</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+@@ -206,7 +206,7 @@
+       <LanguageStandard>stdcpp17</LanguageStandard>
+     </ClCompile>
+     <Link>
+-      <OutputFile>$(SolutionDir)output\weasel$(Platform)$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\$(TargetName)$(TargetExt)</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+@@ -234,7 +234,7 @@
+       <MultiProcessorCompilation>true</MultiProcessorCompilation>
+     </ClCompile>
+     <Link>
+-      <OutputFile>$(SolutionDir)output\weasel$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\$(TargetName)$(TargetExt)</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+@@ -268,7 +268,7 @@
+       <MultiProcessorCompilation>true</MultiProcessorCompilation>
+     </ClCompile>
+     <Link>
+-      <OutputFile>$(SolutionDir)output\weasel$(Platform)$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\$(TargetName)$(TargetExt)</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+@@ -303,7 +303,7 @@
+       <LanguageStandard>stdcpp17</LanguageStandard>
+     </ClCompile>
+     <Link>
+-      <OutputFile>$(SolutionDir)output\weasel$(Platform)$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\$(TargetName)$(TargetExt)</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+@@ -336,7 +336,7 @@
+       <LanguageStandard>stdcpp17</LanguageStandard>
+     </ClCompile>
+     <Link>
+-      <OutputFile>$(SolutionDir)output\weasel$(Platform)$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\$(TargetName)$(TargetExt)</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+@@ -371,7 +371,7 @@
+       <MultiProcessorCompilation>true</MultiProcessorCompilation>
+     </ClCompile>
+     <Link>
+-      <OutputFile>$(SolutionDir)output\weasel$(Platform)$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\$(TargetName)$(TargetExt)</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+@@ -406,7 +406,7 @@
+       <MultiProcessorCompilation>true</MultiProcessorCompilation>
+     </ClCompile>
+     <Link>
+-      <OutputFile>$(SolutionDir)output\weasel$(Platform)$(TargetExt)</OutputFile>
++      <OutputFile>$(SolutionDir)output\$(TargetName)$(TargetExt)</OutputFile>
+       <AdditionalLibraryDirectories>$(SolutionDir)\lib;$(BOOST_ROOT)\stage\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
+@@ -424,6 +424,7 @@
+     </Manifest>
+   </ItemDefinitionGroup>
+   <ItemGroup>
++    <ClCompile Include="$(SolutionDir)..\..\native\windows\tsf_updates.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+     <ClCompile Include="CandidateList.cpp" />
+     <ClCompile Include="Compartment.cpp" />
+     <ClCompile Include="Composition.cpp" />
+@@ -513,6 +514,7 @@
+   <ItemGroup>
+     <ResourceCompile Include="WeaselTSF.rc" />
+   </ItemGroup>
++  <PropertyGroup><TargetName Condition="'$(Platform)'=='Win32'">grayime</TargetName><TargetName Condition="'$(Platform)'!='Win32'">grayime$(Platform)</TargetName></PropertyGroup>
+   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+   <ImportGroup Label="ExtensionTargets">
+   </ImportGroup>
+diff --git a/WeaselTSF/dllmain.cpp b/WeaselTSF/dllmain.cpp
+index 212eea1..4a8cb86 100644
+--- a/WeaselTSF/dllmain.cpp
++++ b/WeaselTSF/dllmain.cpp
+@@ -1,4 +1,4 @@
+-// dllmain.cpp : Defines the entry point for the DLL application.
++﻿// dllmain.cpp : Defines the entry point for the DLL application.
+ #include "stdafx.h"
+ #include "Globals.h"
+ #include <stdio.h>
+@@ -39,7 +39,7 @@ LONG WINAPI _UnhandledExceptionFilter(EXCEPTION_POINTERS* pExceptionPointers) {
+   }
+   WCHAR _path[MAX_PATH] = {0};
+   // default location
+-  ExpandEnvironmentStringsW(L"%TEMP%\\rime.weasel", _path, _countof(_path));
++  ExpandEnvironmentStringsW(L"%TEMP%\\rime.gray-ime", _path, _countof(_path));
+   // 构造 dump 文件名：应用程序名称-DLL名称-时间.进程号.dmp
+   _stprintf_s(szFileName, MAX_PATH, _T("%s\\%s-%s-%s.%lu.dmp"), _path,
+               pszBaseName, pszDllBaseName, szDateTime, dwProcessId);
+@@ -61,7 +61,6 @@ BOOL WINAPI DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID pvReserved) {
+   switch (dwReason) {
+     case DLL_PROCESS_ATTACH:
+       g_hInst = hInstance;
+-      SetUnhandledExceptionFilter(_UnhandledExceptionFilter);
+       if (!InitializeCriticalSectionAndSpinCount(&g_cs, 0))
+         return FALSE;
+       break;
+diff --git a/include/RimeWithWeasel.h b/include/RimeWithWeasel.h
+index ab20d8d..e0d85fc 100644
+--- a/include/RimeWithWeasel.h
++++ b/include/RimeWithWeasel.h
+@@ -5,7 +5,8 @@
+ #include <string>
+ #include <mutex>
+ 
+-#include <rime_api.h>
++#include <rime_api.h>
++#include "windows/prediction_controller.h"
+ 
+ struct CaseInsensitiveCompare {
+   bool operator()(const std::string& str1, const std::string& str2) const {
+@@ -61,7 +62,8 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+   virtual void SetOption(WeaselSessionId ipc_id,
+                          const std::string& opt,
+                          bool val);
+-  virtual void UpdateColorTheme(BOOL darkMode);
++  virtual void UpdateColorTheme(BOOL darkMode);
++  virtual bool RefreshCandidates(DWORD ipc_id, EatLine eat);
+ 
+   void OnUpdateUI(std::function<void()> const& cb);
+ 
+@@ -74,7 +76,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+   void _LoadAppInlinePreeditSet(WeaselSessionId ipc_id,
+                                 bool ignore_app_name = false);
+   bool _ShowMessage(weasel::Context& ctx, weasel::Status& status);
+-  bool _Respond(WeaselSessionId ipc_id, EatLine eat);
++  bool _Respond(WeaselSessionId ipc_id, EatLine eat, bool include_commit = true);
+   void _ReadClientInfo(WeaselSessionId ipc_id, LPWSTR buffer);
+   void _GetCandidateInfo(weasel::CandidateInfo& cinfo, RimeContext& ctx);
+   void _GetStatus(weasel::Status& stat,
+@@ -119,5 +121,6 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+   bool m_current_dark_mode;
+   bool m_global_ascii_mode;
+   int m_show_notifications_time;
+-  DWORD m_pid;
++  DWORD m_pid;
++  std::unique_ptr<gray::PredictionController> m_prediction;
+ };
+diff --git a/include/WeaselConstants.h b/include/WeaselConstants.h
+index 09625e4..41271f5 100644
+--- a/include/WeaselConstants.h
++++ b/include/WeaselConstants.h
+@@ -1,8 +1,8 @@
+-﻿#pragma once
++#pragma once
+ 
+-#define WEASEL_CODE_NAME "Weasel"
+-#define WEASEL_REG_KEY L"Software\\Rime\\Weasel"
+-#define RIME_REG_KEY L"Software\\Rime"
++#define WEASEL_CODE_NAME "Gray-IME"
++#define WEASEL_REG_KEY L"Software\\Gray-IME"
++#define RIME_REG_KEY L"Software\\Gray-IME"
+ 
+ #define STRINGIZE(x) #x
+ #define VERSION_STR(x) STRINGIZE(x)
+diff --git a/include/WeaselIPC.h b/include/WeaselIPC.h
+index 27bfd63..e02045e 100644
+--- a/include/WeaselIPC.h
++++ b/include/WeaselIPC.h
+@@ -1,13 +1,14 @@
+-﻿#pragma once
++#pragma once
+ #include <WeaselIPCData.h>
+ #include <WeaselUtility.h>
+ #include <windows.h>
+ #include <functional>
+ #include <memory>
+-#include <KeyEvent.h>
++#include <KeyEvent.h>
++#include "windows/instance.h"
+ 
+-#define WEASEL_IPC_WINDOW L"WeaselIPCWindow_1.0"
+-#define WEASEL_IPC_PIPE_NAME L"WeaselNamedPipe"
++#define WEASEL_IPC_WINDOW L"GrayIMEIPCWindow_1.0"
++#define WEASEL_IPC_PIPE_NAME L"GrayIMENamedPipe"
+ 
+ #define WEASEL_IPC_METADATA_SIZE 1024
+ #define WEASEL_IPC_BUFFER_SIZE (4 * 1024)
+@@ -32,6 +33,7 @@ enum WEASEL_IPC_COMMAND {
+   WEASEL_IPC_SELECT_CANDIDATE_ON_CURRENT_PAGE,
+   WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
+   WEASEL_IPC_CHANGE_PAGE,
++  WEASEL_IPC_REFRESH_CANDIDATES,
+   WEASEL_IPC_LAST_COMMAND
+ };
+ 
+@@ -85,6 +87,7 @@ struct RequestHandler {
+   virtual void EndMaintenance() {}
+   virtual void SetOption(DWORD session_id, const std::string& opt, bool val) {}
+   virtual void UpdateColorTheme(BOOL darkMode) {}
++  virtual bool RefreshCandidates(DWORD session_id, EatLine eat) { return false; }
+ };
+ 
+ // 處理server端回應之物件
+@@ -136,6 +139,7 @@ class Client {
+   bool HighlightCandidateOnCurrentPage(size_t index);
+   // 翻页，backward = true 向前翻，false向后翻
+   bool ChangePage(bool backward);
++  bool RefreshCandidates();
+   // 更新输入位置
+   void UpdateInputPosition(RECT const& rc);
+   // 输入窗口获得焦点
+@@ -180,7 +184,8 @@ inline std::wstring GetPipeName() {
+   pipe_name += L"\\\\.\\pipe\\";
+   pipe_name += getUsername();
+   pipe_name += L"\\";
+-  pipe_name += WEASEL_IPC_PIPE_NAME;
++  pipe_name += WEASEL_IPC_PIPE_NAME;
++  pipe_name += gray::InstanceSuffix();
+   return pipe_name;
+ }
+ }  // namespace weasel
+diff --git a/include/WeaselUtility.h b/include/WeaselUtility.h
+index 742f157..80efa78 100755
+--- a/include/WeaselUtility.h
++++ b/include/WeaselUtility.h
+@@ -1,4 +1,4 @@
+-﻿#pragma once
++#pragma once
+ #include <filesystem>
+ #include <string>
+ #include <sstream>
+@@ -37,7 +37,7 @@ std::filesystem::path WeaselUserDataPath();
+ inline fs::path WeaselLogPath() {
+   WCHAR _path[MAX_PATH] = {0};
+   // default location
+-  ExpandEnvironmentStringsW(L"%TEMP%\\rime.weasel", _path, _countof(_path));
++  ExpandEnvironmentStringsW(L"%TEMP%\\rime.gray-ime", _path, _countof(_path));
+   fs::path path = fs::path(_path);
+   if (!fs::exists(path)) {
+     fs::create_directories(path);
+@@ -186,19 +186,7 @@ inline std::basic_string<CharT> unescape_string(
+ // resource
+ std::string GetCustomResource(const char* name, const char* type);
+ 
+-inline std::wstring get_weasel_ime_name() {
+-  LANGID langId = GetUserDefaultUILanguage();
+-
+-  if (langId == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL) ||
+-      langId == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED) ||
+-      langId == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_HONGKONG) ||
+-      langId == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SINGAPORE) ||
+-      langId == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_MACAU)) {
+-    return L"小狼毫";
+-  } else {
+-    return L"Weasel";
+-  }
+-}
++inline std::wstring get_weasel_ime_name() { return L"Gray-IME"; }
+ 
+ inline LONG RegGetStringValue(HKEY key,
+                               LPCWSTR lpSubKey,
+@@ -217,7 +205,7 @@ inline LONG RegGetStringValue(HKEY key,
+ 
+ inline LANGID get_language_id() {
+   std::wstring lang{};
+-  if (RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
++  if (RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Gray-IME",
+                         L"Language", lang) == ERROR_SUCCESS) {
+     if (lang == L"chs")
+       return MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+diff --git a/weasel.props.template b/weasel.props.template
+index 87853e6..f0e3f1c 100644
+--- a/weasel.props.template
++++ b/weasel.props.template
+@@ -20,7 +20,8 @@
+     </BuildMacro>
+   </ItemGroup>
+   <ItemDefinitionGroup>
+-    <ClCompile>
++    <ClCompile>
++      <AdditionalIncludeDirectories>$(SolutionDir)..\upstream;$(SolutionDir)..\..\native;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+       <PreprocessorDefinitions>VERSION_MAJOR=$(VERSION_MAJOR);VERSION_MINOR=$(VERSION_MINOR);VERSION_PATCH=$(VERSION_PATCH);PRODUCT_VERSION=$(PRODUCT_VERSION);FILE_VERSION=$(FILE_VERSION);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+       <AdditionalOptions>/utf-8</AdditionalOptions>
+     </ClCompile>

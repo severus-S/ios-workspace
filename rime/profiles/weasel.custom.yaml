@@ -1,0 +1,22 @@
+# 深色、平面、直角候选窗；保留雾凇原有候选排列方式。
+patch:
+  style/color_scheme: gray_flat
+  style/color_scheme_dark: gray_flat
+  style/layout/corner_radius: 0
+  style/layout/round_corner: 0
+  style/layout/shadow_radius: 0
+  preset_color_schemes/gray_flat:
+    name: Gray-IME
+    author: Gray-IME
+    back_color: 0x1C1714
+    border_color: 0x4E443D
+    text_color: 0xEEE8E3
+    hilited_text_color: 0xEEE8E3
+    hilited_back_color: 0x2E2720
+    hilited_candidate_text_color: 0x191C13
+    hilited_candidate_back_color: 0x9DCE6B
+    hilited_candidate_label_color: 0x191C13
+    candidate_text_color: 0xEEE8E3
+    comment_text_color: 0xB5AA9A
+    hilited_comment_text_color: 0x343629
+    label_color: 0xB5AA9A

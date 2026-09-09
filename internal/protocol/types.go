@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"grayime/internal/config"
+	"grayime/internal/localmodel"
 )
 
 const Version = 1
@@ -81,19 +82,20 @@ type Request struct {
 }
 
 type Response struct {
-	Version     int          `json:"version"`
-	ID          string       `json:"id"`
-	Status      string       `json:"status"`
-	Snapshot    *Snapshot    `json:"snapshot,omitempty"`
-	Suggestions []Suggestion `json:"suggestions,omitempty"`
-	Sequence    int          `json:"sequence"`
-	Scene       *Scene       `json:"scene,omitempty"`
-	SceneKey    *SceneKey    `json:"scene_key,omitempty"`
-	Cached      bool         `json:"cached"`
-	ElapsedMS   int64        `json:"elapsed_ms"`
-	Error       string       `json:"error,omitempty"`
-	Config      *config.View `json:"config,omitempty"`
-	Models      []string     `json:"models,omitempty"`
+	Version     int                `json:"version"`
+	ID          string             `json:"id"`
+	Status      string             `json:"status"`
+	Snapshot    *Snapshot          `json:"snapshot,omitempty"`
+	Suggestions []Suggestion       `json:"suggestions,omitempty"`
+	Sequence    int                `json:"sequence"`
+	Scene       *Scene             `json:"scene,omitempty"`
+	SceneKey    *SceneKey          `json:"scene_key,omitempty"`
+	Cached      bool               `json:"cached"`
+	ElapsedMS   int64              `json:"elapsed_ms"`
+	Error       string             `json:"error,omitempty"`
+	Config      *config.View       `json:"config,omitempty"`
+	Models      []string           `json:"models,omitempty"`
+	LocalModel  *localmodel.Status `json:"local_model,omitempty"`
 }
 
 func (r Request) Validate(now time.Time) error {
@@ -109,7 +111,7 @@ func (r Request) Validate(now time.Time) error {
 	if r.Kind == "clear_scene" {
 		return nil
 	}
-	if r.Kind == "config_get" {
+	if r.Kind == "config_get" || r.Kind == "local_model_status" || r.Kind == "local_model_download" {
 		return nil
 	}
 	if r.Kind == "config_save" {

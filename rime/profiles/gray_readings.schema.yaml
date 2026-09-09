@@ -1,0 +1,11 @@
+# 只编译读音反查表，供模型新词校验，不加入输入方案选单。
+schema:
+  schema_id: gray_readings
+  name: Gray-IME 读音校验
+  version: '0.1'
+engine:
+  translators:
+    - table_translator
+translator:
+  dictionary: gray_readings
+  enable_user_dict: false

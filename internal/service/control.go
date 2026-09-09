@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"grayime/internal/config"
+	"grayime/internal/localmodel"
 	"grayime/internal/model"
 	"grayime/internal/protocol"
 	"grayime/internal/scene"
@@ -20,10 +21,11 @@ type Control struct {
 	active           map[uint64]context.CancelFunc
 	next             uint64
 	cache            scene.Cache
+	localModel       *localmodel.Manager
 }
 
 func NewControl(store *config.Store) *Control {
-	return &Control{store: store, active: make(map[uint64]context.CancelFunc)}
+	return &Control{store: store, active: make(map[uint64]context.CancelFunc), localModel: localmodel.New(store.Directory())}
 }
 
 func (c *Control) begin(parent context.Context, screen bool) (*model.HTTP, context.Context, func(), error) {
@@ -85,7 +87,16 @@ func (c *Control) Handle(ctx context.Context, request protocol.Request) protocol
 	case "config_get":
 		view := c.store.View()
 		response.Config = &view
+		local := c.localModel.Status()
+		response.LocalModel = &local
+	case "local_model_status":
+		local := c.localModel.Status()
+		response.LocalModel = &local
 	case "config_save":
+		if request.ConfigUpdate.Options.LocalModelEnabled && !c.localModel.Status().Installed {
+			response.Status, response.Error = "error", "local_model_not_installed"
+			return response
+		}
 		c.mu.Lock()
 		err = c.store.Save(*request.ConfigUpdate)
 		if err == nil {
@@ -121,4 +132,8 @@ func (c *Control) Handle(ctx context.Context, request protocol.Request) protocol
 		response.Status, response.Error = "error", err.Error()
 	}
 	return response
+}
+
+func (c *Control) DownloadLocalModel(ctx context.Context, update func(localmodel.Status)) error {
+	return c.localModel.Download(ctx, update)
 }

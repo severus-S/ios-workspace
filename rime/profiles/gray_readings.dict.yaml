@@ -1,0 +1,8 @@
+# 从所选雾凇版本的字表构建独立读音表，保留原字表来源与许可。
+---
+name: gray_readings
+version: '0.1'
+sort: original
+import_tables:
+  - cn_dicts/8105
+...

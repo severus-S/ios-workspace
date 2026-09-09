@@ -3,9 +3,11 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <objbase.h>
+#include <uxtheme.h>
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 #include "../windows/assist_task.h"
 #include "../windows/dispatch.h"
@@ -15,7 +17,12 @@ namespace {
 constexpr UINT kDispatch = WM_APP + 91;
 constexpr UINT kSettingsChanged = WM_APP + 4212;
 enum ControlID { Enable = 101, URL, Key, ClearKey, Model, Models, ModelsURL, Timeout, Tokens, Debounce, Context,
-                 Effort, DisableThinking, Extra, Save, Close, Status };
+                 Effort, DisableThinking, Extra, Save, Close, Status,
+                 NavConnection = 201, NavGeneration, NavAdvanced, NavLocal,
+                 LocalEnable = 301, LocalDownload, LocalCancel };
+
+constexpr COLORREF Canvas = RGB(16,21,27), Sidebar = RGB(11,15,20), Field = RGB(23,31,40);
+constexpr COLORREF Border = RGB(42,54,66), Ink = RGB(229,235,242), Muted = RGB(134,151,168), Accent = RGB(116,210,164);
 
 class SettingsWindow {
  public:
@@ -24,7 +31,8 @@ class SettingsWindow {
     dispatch_->Close();
     for (auto& task : tasks_) task->Cancel();
     tasks_.clear();
-    DeleteObject(font_); DeleteObject(heading_); DeleteObject(background_); DeleteObject(field_);
+    DeleteObject(font_); DeleteObject(heading_); DeleteObject(hint_); DeleteObject(mono_);
+    DeleteObject(background_); DeleteObject(field_); DeleteObject(sidebar_);
   }
   int Run(HINSTANCE instance) {
     WNDCLASSW cls{};
@@ -32,19 +40,21 @@ class SettingsWindow {
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW); cls.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     RegisterClassW(&cls);
     dpi_ = GetDpiForSystem();
-    font_ = CreateFontW(-S(15), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
-    heading_ = CreateFontW(-S(24), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    background_ = CreateSolidBrush(RGB(20, 23, 28)); field_ = CreateSolidBrush(RGB(31, 36, 43));
+    font_ = CreateFontW(-S(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+    heading_ = CreateFontW(-S(26), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+    hint_ = CreateFontW(-S(11), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+    mono_ = CreateFontW(-S(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Consolas");
+    background_ = CreateSolidBrush(Canvas); field_ = CreateSolidBrush(Field); sidebar_ = CreateSolidBrush(Sidebar);
     RECT area{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-    hwnd_ = CreateWindowExW(0, cls.lpszClassName, L"Gray-IME 设置", WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_CLIPCHILDREN,
-                            CW_USEDEFAULT, CW_USEDEFAULT, std::min<int>(S(820), area.right-area.left-40), std::min<int>(S(820), area.bottom-area.top-40), nullptr, nullptr, instance, this);
+    hwnd_ = CreateWindowExW(0, cls.lpszClassName, L"Gray-IME 设置", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                            CW_USEDEFAULT, CW_USEDEFAULT, std::min<int>(S(980), area.right-area.left-40), std::min<int>(S(730), area.bottom-area.top-40), nullptr, nullptr, instance, this);
     if (!hwnd_) return 1;
     BOOL dark = TRUE; DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     DWM_WINDOW_CORNER_PREFERENCE corners = DWMWCP_DONOTROUND;
     DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
     ShowWindow(hwnd_, SW_SHOW); UpdateWindow(hwnd_);
     gray::EnsureHelper(directory_, pipe_);
-    Submit({{"kind", "config_get"}}, [this](gray::Json response) { if (Good(response)) ApplyView(response.at("config")); });
+    Submit({{"kind", "config_get"}}, [this](gray::Json response) { if (Good(response)) { ApplyView(response.at("config")); ApplyLocalModel(response.value("local_model",gray::Json::object())); } });
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
       if (!IsDialogMessageW(hwnd_, &message)) { TranslateMessage(&message); DispatchMessageW(&message); }
@@ -56,59 +66,122 @@ class SettingsWindow {
   HWND Add(int id, const wchar_t* type, const wchar_t* text, DWORD style = 0) {
     auto control = CreateWindowExW(0, type, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
     SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    if (wcscmp(type, L"STATIC") != 0) SetWindowSubclass(control, ControlProc, id, reinterpret_cast<DWORD_PTR>(this));
     controls_[id] = control;
     return control;
   }
-  void Label(int id, const wchar_t* text) { Add(id, L"STATIC", text, SS_LEFT); }
+  void Label(int id, const wchar_t* text, bool subtle = false) {
+    Add(id, L"STATIC", text, SS_LEFT);
+    if (subtle) { subtle_.insert(id); SendMessageW(controls_[id], WM_SETFONT, reinterpret_cast<WPARAM>(hint_), TRUE); }
+  }
   void CreateControls() {
-    Add(1, L"STATIC", L"GRAY IME", SS_LEFT); SendMessageW(controls_[1], WM_SETFONT, reinterpret_cast<WPARAM>(heading_), TRUE);
-    Label(2, L"保留本地首选，从第二位开始流式更新模型建议。未启用时正常离线输入。");
+    Add(1, L"STATIC", L"GRAY", SS_LEFT); SendMessageW(controls_[1], WM_SETFONT, reinterpret_cast<WPARAM>(heading_), TRUE);
+    Label(21, L"IME / SETTINGS", true); Label(22, L"PREVIEW 0.1", true);
+    Label(20, L"连接与模型"); SendMessageW(controls_[20], WM_SETFONT, reinterpret_cast<WPARAM>(heading_), TRUE);
+    Label(2, L"配置服务与模型，让输入更贴近当前语境。", true);
+    Add(NavConnection, L"BUTTON", L"连接与模型", BS_OWNERDRAW | WS_TABSTOP);
+    Add(NavGeneration, L"BUTTON", L"生成设置", BS_OWNERDRAW | WS_TABSTOP);
+    Add(NavAdvanced, L"BUTTON", L"高级参数", BS_OWNERDRAW | WS_TABSTOP);
+    Add(NavLocal, L"BUTTON", L"本地增强", BS_OWNERDRAW | WS_TABSTOP);
     Add(Enable, L"BUTTON", L"启用在线模型辅助", BS_AUTOCHECKBOX | WS_TABSTOP);
-    Label(3, L"服务地址（基础地址或 chat/completions 完整地址）");
-    Add(URL, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP);
+    Label(25, L"本地输入持续可用", true);
+    Label(3, L"服务地址"); Label(31, L"基础地址，或完整的 /chat/completions、/responses", true);
+    Add(URL, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP);
     Label(4, L"API 密钥");
-    Add(Key, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | ES_PASSWORD | WS_TABSTOP);
+    Label(32, L"由 Windows 加密保存在本机", true);
+    Add(Key, L"EDIT", L"", ES_AUTOHSCROLL | ES_PASSWORD | WS_TABSTOP);
     Add(ClearKey, L"BUTTON", L"清除密钥", BS_OWNERDRAW | WS_TABSTOP);
-    Label(5, L"模型（可以从服务器读取，也可以自行输入）");
-    Add(Model, L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP);
-    Add(Models, L"BUTTON", L"读取模型", BS_OWNERDRAW | WS_TABSTOP);
-    Label(6, L"模型列表地址（可选，留空使用服务地址下的 models）");
-    Add(ModelsURL, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP);
-    Label(7, L"请求超时 / ms"); Label(8, L"最大输出 tokens"); Label(9, L"停顿触发 / ms"); Label(10, L"文字语境 / 字");
-    for (int id : {Timeout, Tokens, Debounce, Context}) Add(id, L"EDIT", L"", WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP);
-    Label(11, L"思考强度（reasoning_effort，服务支持时生效）");
-    Add(Effort, L"COMBOBOX", L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP);
+    Label(5, L"模型");
+    Add(Model, L"COMBOBOX", L"", CBS_DROPDOWN | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP);
+    Add(Models, L"BUTTON", L"读取模型列表", BS_OWNERDRAW | WS_TABSTOP);
+    Label(33, L"从服务读取可用模型，也可以直接填写模型名称。", true);
+    Label(6, L"模型列表地址（可选）"); Label(34, L"留空时使用服务地址下的 /models。", true);
+    Add(ModelsURL, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP);
+    const wchar_t* limits[] = {L"请求超时 / ms", L"最大输出 / tokens", L"触发停顿 / ms", L"文字语境 / 字"};
+    for (int i = 0; i < 4; ++i) { Label(7+i, limits[i]); Add(Timeout+i, L"EDIT", L"", ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP); }
+    Label(11, L"思考强度");
+    Add(Effort, L"COMBOBOX", L"", CBS_DROPDOWN | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP);
     for (const wchar_t* value : {L"（不指定）", L"none", L"minimal", L"low", L"medium", L"high", L"xhigh", L"max"}) SendMessageW(controls_[Effort], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(value));
-    Add(DisableThinking, L"BUTTON", L"关闭思考（thinking.type = disabled）", BS_AUTOCHECKBOX | WS_TABSTOP);
-    Label(12, L"高级请求参数 / JSON");
-    Add(Extra, L"EDIT", L"{}", WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_TABSTOP);
-    Label(13, L"可编辑 temperature、top_p、思考参数等。模型、messages 和流式开关由输入法管理。");
+    Add(DisableThinking, L"BUTTON", L"关闭思考", BS_AUTOCHECKBOX | WS_TABSTOP);
+    Label(35, L"仅在所选服务支持时生效，也可在高级参数中自行调整。", true);
+    Label(36, L"语境仅包含本输入法最近上屏的文字，切换输入框后重新开始。", true);
+    Label(12, L"高级请求参数"); Label(37, L"JSON", true);
+    Add(Extra, L"EDIT", L"{}", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_TABSTOP);
+    SendMessageW(controls_[Extra], WM_SETFONT, reinterpret_cast<WPARAM>(mono_), TRUE);
+    Label(13, L"支持 temperature、top_p 等服务参数。模型、消息和流式开关由输入法管理。", true);
+    Label(23, L"本地首选始终保留"); Label(24, L"模型更新后续候选，开始选词后停止刷新。", true);
+    Add(LocalEnable,L"BUTTON",L"使用万象语法模型",BS_AUTOCHECKBOX | WS_TABSTOP);
+    Add(LocalDownload,L"BUTTON",L"下载模型",BS_OWNERDRAW | WS_TABSTOP);
+    Add(LocalCancel,L"BUTTON",L"取消下载",BS_OWNERDRAW | WS_TABSTOP);
+    Label(40,L"万象 LTS"); SendMessageW(controls_[40],WM_SETFONT,reinterpret_cast<WPARAM>(heading_),TRUE);
+    Label(41,L"简体中文 / 本地语法模型",true);
+    Label(42,L"未安装 · 约 420 MB",true);
+    Label(43,L"按需下载，默认不占用模型存储空间。",true);
+    Label(44,L"它根据词组搭配和句子上下文改善本地候选。",true);
+    Label(45,L"基础雾凇拼音可独立使用，在线 LLM 也可以单独开启。",true);
+    Label(46,L"模型来自 RIME-LMDG，采用 CC BY 4.0 许可。",true);
     Add(Save, L"BUTTON", L"保存设置", BS_OWNERDRAW | WS_TABSTOP);
     Add(Close, L"BUTTON", L"关闭", BS_OWNERDRAW | WS_TABSTOP);
-    Label(Status, L"正在读取设置…");
+    Label(Status, L"正在读取设置…", true);
+    for (int id : {Model, Effort}) {
+      SetWindowTheme(controls_[id], L"", L"");
+      SendMessageW(controls_[id], CB_SETITEMHEIGHT, -1, S(24)); SendMessageW(controls_[id], CB_SETITEMHEIGHT, 0, S(30));
+      COMBOBOXINFO info{sizeof(info)};
+      if (GetComboBoxInfo(controls_[id], &info)) SetWindowSubclass(info.hwndItem, ControlProc, id, reinterpret_cast<DWORD_PTR>(this));
+    }
     SendMessageW(controls_[Key], EM_SETPASSWORDCHAR, 0x25cf, 0);
     dispatch_->Bind(hwnd_, kDispatch);
     SetTimer(hwnd_, 1, 250, nullptr);
     Layout();
   }
-  void Place(int id, int x, int y, int w, int h) { MoveWindow(controls_[id], S(x), S(y)-scroll_, S(w), S(h), TRUE); }
+  void Place(int id, int x, int y, int w, int h) { MoveWindow(controls_[id], S(x), S(y), S(w), S(h), TRUE); }
+  void Box(int id, int x, int y, int w, int h = 40) {
+    frames_[id] = {S(x), S(y), S(x+w), S(y+h)};
+    if (id == Model || id == Effort) Place(id, x+2, y+5, w-4, 220);
+    else if (id == Extra) Place(id, x+12, y+12, w-24, h-24);
+    else Place(id, x+12, y+10, w-24, 21);
+  }
   void Layout() {
     if (!controls_.count(Status)) return;
     RECT client{}; GetClientRect(hwnd_, &client);
-    int width = MulDiv(client.right, 96, static_cast<int>(dpi_)) - 44;
-    width = std::max(width, 550);
-    Place(1, 22, 18, width, 34); Place(2, 22, 57, width, 36); Place(Enable, 22, 95, width, 25);
-    Place(3, 22, 132, width, 22); Place(URL, 22, 157, width, 29);
-    Place(4, 22, 197, width, 22); Place(Key, 22, 222, width-118, 29); Place(ClearKey, width-84, 222, 106, 29);
-    Place(5, 22, 262, width, 22); Place(Model, 22, 287, width-118, 210); Place(Models, width-84, 287, 106, 29);
-    Place(6, 22, 329, width, 22); Place(ModelsURL, 22, 354, width, 29);
-    int quarter = width/4;
-    for (int i = 0; i < 4; ++i) { Place(7+i, 22+i*quarter, 395, quarter-12, 22); Place(Timeout+i, 22+i*quarter, 420, quarter-12, 29); }
-    Place(11, 22, 461, width, 22); Place(Effort, 22, 486, 205, 210); Place(DisableThinking, 243, 486, width-221, 29);
-    Place(12, 22, 526, width, 22); Place(Extra, 22, 551, width, 135); Place(13, 22, 693, width, 36);
-    Place(Save, 22, 737, 140, 34); Place(Close, 174, 737, 100, 34); Place(Status, 292, 735, width-270, 45);
-    SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS}; info.nMax = S(800); info.nPage = client.bottom; info.nPos = scroll_;
-    SetScrollInfo(hwnd_, SB_VERT, &info, TRUE);
+    int width = MulDiv(client.right, 96, static_cast<int>(dpi_)) - 250;
+    int height = MulDiv(client.bottom, 96, static_cast<int>(dpi_));
+    const int x = 214;
+    std::set<int> visible{1,2,20,21,22,25,Save,Close,Status,NavConnection,NavGeneration,NavAdvanced,NavLocal};
+    visible.insert(page_ == 3 ? LocalEnable : Enable);
+    frames_.clear();
+    if (page_ == 0) visible.insert({3,4,5,23,24,31,32,33,URL,Key,ClearKey,Model,Models});
+    else if (page_ == 1) visible.insert({7,8,9,10,11,35,36,Timeout,Tokens,Debounce,Context,Effort,DisableThinking});
+    else if (page_ == 2) visible.insert({6,12,13,34,37,ModelsURL,Extra});
+    else { visible.insert({40,41,42,43,44,45,46,LocalDownload}); if (download_active_) visible.insert(LocalCancel); }
+    for (auto [id, control] : controls_) ShowWindow(control, visible.count(id) ? SW_SHOWNA : SW_HIDE);
+    const wchar_t* titles[] = {L"连接与模型", L"生成设置", L"高级参数", L"本地增强"};
+    const wchar_t* descriptions[] = {L"配置服务与模型，让输入更贴近当前语境。", L"调整响应节奏、文字语境与模型的思考方式。", L"为不同的服务配置独立地址和自定义请求参数。", L"为日常中文输入选择可选的离线语法模型。"};
+    SetWindowTextW(controls_[20], titles[page_]); SetWindowTextW(controls_[2], descriptions[page_]);
+    Place(1, 25, 28, 140, 40); Place(21, 26, 73, 140, 18); Place(22, 26, height-42, 140, 20);
+    for (int i = 0; i < 4; ++i) Place(NavConnection+i, 12, 142+i*52, 156, 44);
+    Place(20, x, 28, width, 40); Place(2, x, 77, width, 22);
+    Place(Enable, x, 115, 230, 26); Place(25, x+width-200, 120, 200, 18);
+    Place(LocalEnable,x,115,230,26);
+    if (page_ == 0) {
+      Place(3, x, 177, 150, 22); Place(31, x+160, 181, width-160, 18); Box(URL, x, 207, width);
+      Place(4, x, 270, 130, 22); Place(32, x+150, 274, width-150, 18); Box(Key, x, 300, width-116); Place(ClearKey, x+width-104, 300, 104, 40);
+      Place(5, x, 364, width, 22); Box(Model, x, 394, width-144); Place(Models, x+width-130, 394, 130, 40);
+      Place(33, x, 450, width, 20); Place(23, x+20, 500, width-40, 24); Place(24, x+20, 532, width-40, 20);
+    } else if (page_ == 1) {
+      int column = (width-24)/2;
+      for (int i = 0; i < 4; ++i) { int left = x+(i%2)*(column+24), top = 181+(i/2)*108; Place(7+i, left, top, column, 22); Box(Timeout+i, left, top+30, column); }
+      Place(11, x, 411, width, 22); Box(Effort, x, 441, 260); Place(DisableThinking, x+290, 448, width-290, 26);
+      Place(35, x, 500, width, 20); Place(36, x, 540, width, 32);
+    } else if (page_ == 2) {
+      Place(6, x, 180, width, 22); Box(ModelsURL, x, 210, width); Place(34, x, 263, width, 20);
+      Place(12, x, 312, width-80, 24); Place(37, x+width-42, 318, 42, 18); Box(Extra, x, 345, width, 208); Place(13, x, 568, width, 38);
+    } else {
+      Place(40,x,190,width,40); Place(41,x,240,width,22); Place(42,x,292,width-210,22);
+      Place(LocalDownload,x+width-130,279,130,40); Place(LocalCancel,x+width-230,279,88,40);
+      Place(43,x,360,width,30); Place(44,x,432,width,25); Place(45,x,468,width,35); Place(46,x,545,width,22);
+    }
+    Place(Status, x, height-56, width-246, 38); Place(Close, x+width-222, height-58, 80, 38); Place(Save, x+width-130, height-58, 130, 38);
     InvalidateRect(hwnd_, nullptr, TRUE);
   }
   std::string Text(int id) const {
@@ -116,7 +189,11 @@ class SettingsWindow {
     std::wstring value(size+1, L'\0'); GetWindowTextW(controls_.at(id), value.data(), size+1); value.resize(size);
     return gray::UTF8(value);
   }
-  void Text(int id, const std::string& value) { SetWindowTextW(controls_[id], gray::Wide(value).c_str()); }
+  void Text(int id, const std::string& value) {
+    std::string rendered;
+    if (id == Extra) { for (size_t i=0;i<value.size();++i) { if (value[i]=='\n' && (i==0 || value[i-1]!='\r')) rendered+='\r'; rendered+=value[i]; } }
+    SetWindowTextW(controls_[id], gray::Wide(id==Extra ? rendered : value).c_str());
+  }
   void StatusText(const std::wstring& value) { SetWindowTextW(controls_[Status], value.c_str()); }
   int Number(int id) {
     auto text = Text(id); size_t used = 0; int value = std::stoi(text, &used);
@@ -132,6 +209,9 @@ class SettingsWindow {
       {"new_url_requires_key_choice", L"接口地址已改变，请填写新密钥或明确清除原密钥后保存。"},
       {"helper_unavailable", L"辅助进程暂时不可用，离线输入仍然可用。"},
       {"windows_credential_protection_failed", L"Windows 无法保护此密钥，请在正常用户登录环境中重试。"}
+      ,{"local_model_not_installed",L"请先下载万象模型，再勾选启用并保存。"}
+      ,{"local_model_release_changed",L"上游模型版本已变化，当前下载未通过版本检查。"}
+      ,{"local_model_checksum_failed",L"模型文件校验失败，请重新下载。"}
     };
     auto found = messages.find(error);
     StatusText(found == messages.end() ? L"操作失败：" + gray::Wide(error) : found->second);
@@ -148,10 +228,12 @@ class SettingsWindow {
     loading_ = true;
     view_ = view; const auto& options = view.at("options");
     SendMessageW(controls_[Enable], BM_SETCHECK, options.value("enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(controls_[LocalEnable], BM_SETCHECK, options.value("local_model_enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
     for (auto [id, field] : std::vector<std::pair<int, const char*>>{{URL,"api_url"},{ModelsURL,"models_url"},{Model,"model"}}) Text(id, options.value(field, ""));
     for (auto [id, field] : std::vector<std::pair<int, const char*>>{{Timeout,"timeout_ms"},{Tokens,"max_output_tokens"},{Debounce,"debounce_ms"},{Context,"context_chars"}}) Text(id, std::to_string(options.at(field).get<int>()));
     Text(Extra, options.value("extra_body", gray::Json::object()).dump(2));
     Text(Key, ""); clear_key_ = false;
+    SetWindowTextW(controls_[32],view.value("has_key",false) ? L"已保存密钥 · 留空保持不变" : L"由 Windows 加密保存在本机");
     SendMessageW(controls_[Key], EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(view.value("has_key", false) ? L"已保存密钥，留空保持不变" : L"填写密钥，无鉴权服务可留空"));
     loading_ = false; SyncThinkingFromJSON();
     StatusText(L"设置已读取。密钥由 Windows 当前用户保护。");
@@ -196,6 +278,7 @@ class SettingsWindow {
     if (!view_.contains("options")) { StatusText(L"尚未读取设置，请稍后重试。"); return; }
     auto options = view_["options"];
     options["enabled"] = SendMessageW(controls_[Enable], BM_GETCHECK, 0, 0) == BST_CHECKED;
+    options["local_model_enabled"] = SendMessageW(controls_[LocalEnable], BM_GETCHECK, 0, 0) == BST_CHECKED;
     options["api_url"] = Text(URL); options["models_url"] = Text(ModelsURL); options["model"] = Text(Model);
     options["timeout_ms"] = Number(Timeout); options["max_output_tokens"] = Number(Tokens);
     options["debounce_ms"] = Number(Debounce); options["context_chars"] = Number(Context);
@@ -213,23 +296,151 @@ class SettingsWindow {
   void Command(int id, int notification) {
     if (loading_) return;
     try {
+      if (id >= NavConnection && id <= NavLocal && notification == BN_CLICKED) { page_ = id-NavConnection; Layout(); if (page_==3) Submit({{"kind","local_model_status"}},[this](gray::Json response) { if (Good(response)) ApplyLocalModel(response.value("local_model",gray::Json::object())); }); return; }
       if ((id == URL || id == Key || id == ModelsURL) && notification == EN_CHANGE) ++form_version_;
       if (id == Extra && notification == EN_CHANGE) SyncThinkingFromJSON();
+      if (id == Effort && notification == CBN_SELCHANGE) {
+        auto index = SendMessageW(controls_[Effort], CB_GETCURSEL, 0, 0);
+        if (index != CB_ERR) { wchar_t value[128]{}; SendMessageW(controls_[Effort], CB_GETLBTEXT, index, reinterpret_cast<LPARAM>(value)); Text(Effort,gray::UTF8(value)); }
+      }
       if (id == Effort && (notification == CBN_EDITCHANGE || notification == CBN_SELCHANGE)) ThinkingChanged();
       if (notification != BN_CLICKED) return;
       if (id == DisableThinking) ThinkingChanged();
       if (id == ClearKey) { clear_key_ = true; Text(Key, ""); StatusText(L"保存后将清除密钥。"); }
       if (id == Models) FetchModels();
+      if (id == LocalDownload) DownloadLocalModel();
+      if (id == LocalCancel && download_task_) { download_task_->Cancel(); download_task_ = nullptr; download_active_ = false; StatusText(L"已取消下载。"); ApplyLocalModel(gray::Json::object()); Layout(); }
       if (id == Save || id == IDOK) SaveSettings();
       if (id == Close || id == IDCANCEL) DestroyWindow(hwnd_);
     } catch (const std::exception&) { StatusText(L"字段格式有误，请检查数字和高级参数 JSON。"); }
   }
+  void ApplyLocalModel(const gray::Json& value) {
+    local_info_ = value;
+    const bool ready = value.value("installed",false);
+    EnableWindow(controls_[LocalEnable],(ready || SendMessageW(controls_[LocalEnable],BM_GETCHECK,0,0)==BST_CHECKED) && !download_active_);
+    EnableWindow(controls_[LocalDownload],!ready && !download_active_);
+    std::wstring status = ready ? L"已下载 · 校验通过" : L"未安装 · 约 420 MB";
+    if (value.value("stage","") == "downloading") {
+      status = L"正在下载 "+std::to_wstring(value.value("downloaded",int64_t{0})/(1024*1024))+L" / "+std::to_wstring(value.value("size",int64_t{1})/(1024*1024))+L" MiB";
+    }
+    SetWindowTextW(controls_[42],status.c_str());
+    SetWindowTextW(controls_[43],download_active_ ? L"关闭设置或取消下载会停止获取模型。下载完成后可勾选启用。" : ready ? L"按需勾选上方开关并保存，下次开始输入时生效。" : L"按需下载，默认不占用模型存储空间。");
+    InvalidateRect(hwnd_,nullptr,FALSE);
+  }
+  void DownloadLocalModel() {
+    if (download_active_ || local_info_.value("installed",false)) return;
+    download_active_ = true; Layout(); EnableWindow(controls_[LocalDownload],FALSE);
+    StatusText(L"正在获取万象语法模型…");
+    Submit({{"kind","local_model_download"}},[this](gray::Json response) {
+      if (response.value("status","") == "partial") { ApplyLocalModel(response.value("local_model",gray::Json::object())); return; }
+      download_active_ = false; download_task_ = nullptr;
+      if (Good(response)) StatusText(L"模型已下载，勾选启用并保存即可使用。");
+      ApplyLocalModel(response.value("local_model",gray::Json::object())); Layout();
+    });
+    download_task_ = tasks_.back().get();
+  }
   void DrawButton(DRAWITEMSTRUCT* item) {
-    const bool accent = item->CtlID == Save;
-    HBRUSH brush = CreateSolidBrush(accent ? RGB(107, 206, 157) : RGB(49, 57, 68)); FillRect(item->hDC, &item->rcItem, brush); DeleteObject(brush);
-    SetBkMode(item->hDC, TRANSPARENT); SetTextColor(item->hDC, accent ? RGB(15, 24, 21) : RGB(233, 237, 241));
-    SelectObject(item->hDC, font_); auto label = gray::Wide(Text(item->CtlID)); DrawTextW(item->hDC, label.c_str(), -1, &item->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    if (item->itemState & ODS_FOCUS) { RECT rect = item->rcItem; InflateRect(&rect, -3, -3); DrawFocusRect(item->hDC, &rect); }
+    if (item->CtlType == ODT_COMBOBOX) {
+      const bool selected = !!(item->itemState & ODS_SELECTED);
+      Fill(item->hDC, item->rcItem, selected ? RGB(35,59,54) : Field);
+      if (item->itemID != static_cast<UINT>(-1)) {
+        auto length = SendMessageW(item->hwndItem, CB_GETLBTEXTLEN, item->itemID, 0);
+        if (length >= 0 && length < 4096) {
+          std::wstring label(length+1, L'\0'); SendMessageW(item->hwndItem, CB_GETLBTEXT, item->itemID, reinterpret_cast<LPARAM>(label.data()));
+          RECT text = item->rcItem; text.left += S(10);
+          PaintText(item->hDC, text, label.c_str(), selected ? Accent : Ink, font_);
+        }
+      }
+      return;
+    }
+    const bool tab = item->CtlID >= NavConnection && item->CtlID <= NavLocal;
+    const bool selected = tab && static_cast<int>(item->CtlID)-NavConnection == page_;
+    const bool primary = item->CtlID == Save;
+    const bool disabled = !!(item->itemState & ODS_DISABLED);
+    const bool hovered = hovered_ == static_cast<int>(item->CtlID);
+    auto color = primary ? (hovered ? RGB(143,225,185) : Accent) : selected ? RGB(24,38,43) : hovered ? RGB(30,42,53) : tab ? Sidebar : Canvas;
+    Fill(item->hDC, item->rcItem, color);
+    if (!tab && !primary) Stroke(item->hDC, item->rcItem, hovered ? Muted : Border);
+    if (selected) { RECT edge = item->rcItem; edge.right = S(3); Fill(item->hDC, edge, Accent); }
+    RECT text = item->rcItem;
+    auto label = gray::Wide(Text(item->CtlID));
+    if (tab) {
+      RECT index = text; index.left += S(16); index.right = S(40);
+      auto number = L"0"+std::to_wstring(item->CtlID-NavConnection+1);
+      PaintText(item->hDC, index, number.c_str(), selected ? Accent : Muted, hint_);
+      text.left += S(49); PaintText(item->hDC, text, label.c_str(), selected ? Ink : Muted, font_);
+    } else PaintText(item->hDC, text, label.c_str(), disabled ? Muted : primary ? Sidebar : Ink, font_, DT_CENTER);
+    if (item->itemState & ODS_FOCUS) { RECT focus = item->rcItem; InflateRect(&focus, -S(3), -S(3)); Stroke(item->hDC, focus, primary ? Sidebar : Accent); }
+  }
+  static void Fill(HDC dc, RECT rect, COLORREF color) { HBRUSH brush = CreateSolidBrush(color); FillRect(dc, &rect, brush); DeleteObject(brush); }
+  static void Stroke(HDC dc, RECT rect, COLORREF color) { HBRUSH brush = CreateSolidBrush(color); FrameRect(dc, &rect, brush); DeleteObject(brush); }
+  static void PaintText(HDC dc, RECT rect, const wchar_t* text, COLORREF color, HFONT font, UINT align = DT_LEFT) {
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, color); SelectObject(dc, font); DrawTextW(dc, text, -1, &rect, align | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+  }
+  void PaintSurface(HDC dc) {
+    RECT client{}; GetClientRect(hwnd_, &client);
+    FillRect(dc, &client, background_);
+    RECT rail{0,0,S(180),client.bottom}; FillRect(dc, &rail, sidebar_);
+    RECT separator{S(179),0,S(180),client.bottom}; Fill(dc, separator, Border);
+    RECT header{S(214),S(158),client.right-S(36),S(159)}; Fill(dc, header, Border);
+    RECT footer{S(180),client.bottom-S(78),client.right,client.bottom}; Fill(dc, footer, Sidebar);
+    RECT line{S(180),footer.top,client.right,footer.top+1}; Fill(dc, line, Border);
+    if (page_ == 0) { RECT note{S(214),S(484),client.right-S(36),S(567)}; Fill(dc,note,Field); RECT edge{note.left,note.top,note.left+S(2),note.bottom}; Fill(dc,edge,Accent); }
+    if (page_ == 3 && download_active_) {
+      RECT track{S(214),S(334),client.right-S(36),S(338)}; Fill(dc,track,Border);
+      auto total = local_info_.value("size",int64_t{1}), done = local_info_.value("downloaded",int64_t{0});
+      track.right = track.left + static_cast<LONG>((track.right-track.left)*std::min(1.0,static_cast<double>(done)/std::max<int64_t>(total,1)));
+      Fill(dc,track,Accent);
+    }
+    for (auto [id, rectangle] : frames_) {
+      FillRect(dc, &rectangle, field_);
+      auto focus = GetFocus(); bool active = focus == controls_[id] || IsChild(controls_[id], focus);
+      Stroke(dc, rectangle, active ? Accent : Border);
+    }
+    RECT mark{S(25),S(113),S(49),S(116)}; Fill(dc,mark,Accent);
+  }
+  void PaintCheck(HWND control, HDC dc, int id) {
+    RECT rect{}; GetClientRect(control, &rect); Fill(dc, rect, Canvas);
+    bool checked = SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    RECT box{0,(rect.bottom-S(18))/2,S(18),(rect.bottom+S(18))/2};
+    Fill(dc, box, checked ? Accent : Field); Stroke(dc,box, checked ? Accent : hovered_ == id ? Muted : Border);
+    if (checked) {
+      auto pen = CreatePen(PS_SOLID,S(2),Sidebar); auto previous = SelectObject(dc,pen);
+      MoveToEx(dc,S(4),box.top+S(9),nullptr); LineTo(dc,S(8),box.top+S(13)); LineTo(dc,S(14),box.top+S(5));
+      SelectObject(dc,previous); DeleteObject(pen);
+    }
+    RECT label=rect; label.left = S(30); PaintText(dc,label,gray::Wide(Text(id)).c_str(),IsWindowEnabled(control) ? Ink : Muted,font_);
+    if (GetFocus() == control) { InflateRect(&rect,-1,-1); Stroke(dc,rect,Border); }
+  }
+  static LRESULT CALLBACK ControlProc(HWND control, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR reference) {
+    auto self = reinterpret_cast<SettingsWindow*>(reference);
+    if (message == WM_NCDESTROY) { RemoveWindowSubclass(control, ControlProc, id); return DefSubclassProc(control,message,wparam,lparam); }
+    if (message == WM_MOUSEMOVE) {
+      if (self->hovered_ != static_cast<int>(id)) { self->hovered_ = static_cast<int>(id); InvalidateRect(control,nullptr,FALSE); }
+      TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,control,0}; TrackMouseEvent(&track);
+    }
+    if (message == WM_MOUSELEAVE) { self->hovered_ = 0; InvalidateRect(control,nullptr,FALSE); }
+    if (message == WM_SETFOCUS || message == WM_KILLFOCUS) {
+      auto found = self->frames_.find(static_cast<int>(id));
+      if (found != self->frames_.end()) InvalidateRect(self->hwnd_,&found->second,FALSE);
+    }
+    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable)) {
+      PAINTSTRUCT paint{}; auto dc = BeginPaint(control,&paint); self->PaintCheck(control,dc,static_cast<int>(id)); EndPaint(control,&paint); return 0;
+    }
+    auto result = DefSubclassProc(control,message,wparam,lparam);
+    if (message == WM_PAINT && (id == Model || id == Effort) && control == self->controls_[static_cast<int>(id)]) {
+      COMBOBOXINFO info{sizeof(info)};
+      if (GetComboBoxInfo(control,&info)) {
+        auto dc = GetDC(control); RECT client{}; GetClientRect(control,&client);
+        self->Stroke(dc,client,Field); InflateRect(&client,-1,-1); self->Stroke(dc,client,Field);
+        self->Fill(dc,info.rcButton,Field);
+        int x=(info.rcButton.left+info.rcButton.right)/2, y=(info.rcButton.top+info.rcButton.bottom)/2;
+        auto pen=CreatePen(PS_SOLID,self->S(1),Muted); auto previous=SelectObject(dc,pen);
+        MoveToEx(dc,x-self->S(4),y-self->S(2),nullptr); LineTo(dc,x,y+self->S(2)); LineTo(dc,x+self->S(4),y-self->S(2));
+        SelectObject(dc,previous); DeleteObject(pen); ReleaseDC(control,dc);
+      }
+    }
+    return result;
   }
   static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto self = reinterpret_cast<SettingsWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
@@ -241,19 +452,17 @@ class SettingsWindow {
       case kDispatch: self->dispatch_->Drain(); return 0;
       case WM_TIMER: self->tasks_.erase(std::remove_if(self->tasks_.begin(), self->tasks_.end(), [](auto& task) { return task->Done(); }), self->tasks_.end()); return 0;
       case WM_SIZE: self->Layout(); return 0;
+      case WM_GETMINMAXINFO: { auto limits = reinterpret_cast<MINMAXINFO*>(lparam); limits->ptMinTrackSize = {self->S(840),self->S(700)}; return 0; }
+      case WM_PAINT: { PAINTSTRUCT paint{}; auto dc = BeginPaint(window,&paint); self->PaintSurface(dc); EndPaint(window,&paint); return 0; }
+      case WM_MEASUREITEM: { auto item = reinterpret_cast<MEASUREITEMSTRUCT*>(lparam); item->itemHeight = self->S(30); return TRUE; }
       case WM_DRAWITEM: self->DrawButton(reinterpret_cast<DRAWITEMSTRUCT*>(lparam)); return TRUE;
-      case WM_ERASEBKGND: { RECT rect{}; GetClientRect(window, &rect); FillRect(reinterpret_cast<HDC>(wparam), &rect, self->background_); return 1; }
+      case WM_ERASEBKGND: self->PaintSurface(reinterpret_cast<HDC>(wparam)); return 1;
       case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: case WM_CTLCOLORBTN: {
-        auto dc = reinterpret_cast<HDC>(wparam); SetTextColor(dc, RGB(227, 232, 238));
-        bool field = message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX; SetBkColor(dc, field ? RGB(31,36,43) : RGB(20,23,28));
-        return reinterpret_cast<LRESULT>(field ? self->field_ : self->background_);
-      }
-      case WM_VSCROLL: case WM_MOUSEWHEEL: {
-        SCROLLINFO info{sizeof(info), SIF_ALL}; GetScrollInfo(window, SB_VERT, &info);
-        int position = info.nPos;
-        if (message == WM_MOUSEWHEEL) position -= GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA * self->S(48);
-        else switch (LOWORD(wparam)) { case SB_LINEUP: position -= self->S(28); break; case SB_LINEDOWN: position += self->S(28); break; case SB_PAGEUP: position -= info.nPage; break; case SB_PAGEDOWN: position += info.nPage; break; case SB_THUMBTRACK: position = info.nTrackPos; break; }
-        self->scroll_ = std::max(0, std::min(position, info.nMax-static_cast<int>(info.nPage)+1)); self->Layout(); return 0;
+        auto dc = reinterpret_cast<HDC>(wparam); int id = GetDlgCtrlID(reinterpret_cast<HWND>(lparam));
+        bool field = message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX || id == 23 || id == 24;
+        bool rail = id == 1 || id == 21 || id == 22 || id == Status;
+        SetTextColor(dc, self->subtle_.count(id) ? Muted : Ink); SetBkColor(dc,field ? Field : rail ? Sidebar : Canvas);
+        return reinterpret_cast<LRESULT>(field ? self->field_ : rail ? self->sidebar_ : self->background_);
       }
       case WM_DESTROY: self->dispatch_->Close(); KillTimer(window, 1); PostQuitMessage(0); return 0;
     }
@@ -261,13 +470,18 @@ class SettingsWindow {
   }
   HWND hwnd_ = nullptr;
   UINT dpi_ = 96;
-  HFONT font_ = nullptr, heading_ = nullptr;
-  HBRUSH background_ = nullptr, field_ = nullptr;
-  int scroll_ = 0;
+  HFONT font_ = nullptr, heading_ = nullptr, hint_ = nullptr, mono_ = nullptr;
+  HBRUSH background_ = nullptr, field_ = nullptr, sidebar_ = nullptr;
+  int page_ = 0, hovered_ = 0;
   bool loading_ = false, clear_key_ = false;
   uint64_t request_ = 0, form_version_ = 0;
   std::map<int, HWND> controls_;
+  std::map<int, RECT> frames_;
+  std::set<int> subtle_;
   gray::Json view_;
+  gray::Json local_info_ = gray::Json::object();
+  bool download_active_ = false;
+  gray::AssistTask* download_task_ = nullptr;
   std::filesystem::path directory_;
   std::wstring pipe_;
   std::shared_ptr<gray::DispatchQueue> dispatch_;

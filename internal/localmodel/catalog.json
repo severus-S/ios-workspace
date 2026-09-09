@@ -1,0 +1,11 @@
+{
+  "name": "万象 LTS 简体语法模型",
+  "filename": "wanxiang-lts-zh-hans.gram",
+  "source": "https://github.com/amzxyz/RIME-LMDG/releases/tag/LTS",
+  "url": "https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram",
+  "asset_id": 552602424,
+  "size": 420339756,
+  "sha256": "1eb651288b117e68374110b32796346e128be790e994559cb7c1e3b0fd63029d",
+  "license": "CC-BY-4.0",
+  "license_url": "https://raw.githubusercontent.com/amzxyz/RIME-LMDG/wanxiang/LICENSE"
+}

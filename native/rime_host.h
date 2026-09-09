@@ -21,12 +21,15 @@ struct Candidate {
 class RimeHost {
  public:
   RimeHost(const std::filesystem::path& data, const std::filesystem::path& logs);
+  // 前端持有真实会话，引擎生命周期仍由前端管理。
+  RimeHost(RimeApi* api, RimeSessionId session);
   ~RimeHost();
   RimeHost(const RimeHost&) = delete;
   RimeHost& operator=(const RimeHost&) = delete;
   void SetInput(const std::string& input);
   std::vector<Candidate> Candidates();
-  Json PredictRequest(const std::string& context);
+  Json PredictRequest(const std::string& context, int timeout_ms = 3000);
+  void InputChanged();
   bool Apply(const Json& response);
   std::string Select(size_t index);
   std::string Space();
@@ -41,6 +44,7 @@ class RimeHost {
   std::string GetInput() const;
   RimeApi* api_ = nullptr;
   RimeSessionId session_ = 0;
+  bool owns_engine_ = true;
   std::thread::id owner_;
   std::string data_, logs_;
   uint64_t revision_ = 0, focus_ = 1;

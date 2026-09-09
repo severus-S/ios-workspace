@@ -21,6 +21,8 @@ type Store struct {
 	value document
 }
 
+func (s *Store) Directory() string { return filepath.Dir(s.path) }
+
 func Open(directory string) (*Store, error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err

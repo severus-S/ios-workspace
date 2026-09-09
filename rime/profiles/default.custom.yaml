@@ -1,0 +1,4 @@
+# 首个安装版本由用户选择雾凇拼音。
+patch:
+  schema_list:
+    - schema: rime_ice

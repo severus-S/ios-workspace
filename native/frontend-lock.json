@@ -1,0 +1,14 @@
+{
+  "weasel": {
+    "url": "https://github.com/rime/weasel.git",
+    "commit": "d73f6295e8252ed2f7b9c12bae32e9001b1afdaa"
+  },
+  "rime_ice": {
+    "url": "https://github.com/iDvel/rime-ice",
+    "commit": "fbb516b2786e4d5444383706d13c31c2e4d10c08"
+  },
+  "boost": {
+    "url": "https://archives.boost.io/release/1.84.0/source/boost_1_84_0.7z",
+    "sha256": "81a4d10075731966477276c47324ecd9cac02da49899d36c48eba66e40014f25"
+  }
+}

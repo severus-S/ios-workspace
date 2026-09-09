@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"grayime/internal/localmodel"
 	"grayime/internal/model"
 	"grayime/internal/protocol"
 	"grayime/internal/scene"
@@ -63,7 +64,22 @@ func (s *Session) Serve(ctx context.Context, conn net.Conn) error {
 			s.write(conn, response)
 			continue
 		}
-		if request.Kind == "config_get" || request.Kind == "config_save" || request.Kind == "models" {
+		if request.Kind == "local_model_download" && s.control != nil {
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				err := s.control.DownloadLocalModel(ctx, func(value localmodel.Status) {
+					s.write(conn, protocol.Response{Version: protocol.Version, ID: request.ID, Status: "partial", LocalModel: &value})
+				})
+				result := s.control.Handle(ctx, protocol.Request{ID: request.ID, Kind: "local_model_status"})
+				if err != nil {
+					result.Status, result.Error = "error", err.Error()
+				}
+				s.write(conn, result)
+			}()
+			continue
+		}
+		if request.Kind == "config_get" || request.Kind == "config_save" || request.Kind == "models" || request.Kind == "local_model_status" || request.Kind == "local_model_download" {
 			if s.control == nil {
 				response.Status, response.Error = "error", "settings_unavailable_in_demo"
 			} else {

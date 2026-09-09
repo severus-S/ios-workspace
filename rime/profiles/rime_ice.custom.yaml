@@ -1,0 +1,10 @@
+patch:
+  schema/name: "Gray-IME · 雾凇拼音"
+  schema/dependencies:
+    - melt_eng
+    - radical_pinyin
+    - gray_readings
+    - gray_wanxiang
+  engine/translators/@next: lua_translator@gray_prediction_translator
+  engine/filters/@next: lua_filter@gray_prediction_filter
+  gray_prediction/reading_dictionary: gray_readings
