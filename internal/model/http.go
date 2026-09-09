@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"grayime/internal/config"
@@ -32,6 +33,8 @@ type HTTP struct {
 	key       string
 	client    *http.Client
 	responses bool
+	routeMu   sync.RWMutex
+	route     string
 }
 
 func NewHTTP(config Config) (*HTTP, error) {
@@ -58,7 +61,7 @@ func NewHTTP(config Config) (*HTTP, error) {
 		}
 	}
 	u, _ := url.Parse(endpoint)
-	return &HTTP{config: config, key: key, responses: strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/responses"), client: &http.Client{Timeout: time.Duration(config.TimeoutMS) * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &HTTP{config: config, key: key, route: endpoint, responses: strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/responses"), client: &http.Client{Timeout: time.Duration(config.TimeoutMS) * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 func validEndpoint(value string) (string, error) {
@@ -139,7 +142,36 @@ func (h *HTTP) open(ctx context.Context, messages []map[string]any, stream bool)
 	if err != nil {
 		return nil, errors.New("invalid_request_config")
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, h.config.Endpoint, bytes.NewReader(encoded))
+	h.routeMu.RLock()
+	endpoint := h.route
+	h.routeMu.RUnlock()
+	response, err := h.post(ctx, endpoint, encoded)
+	if err != nil {
+		return nil, err
+	}
+	// 仅在路由不存在或方法不匹配时换路径，避免重复提交已被服务接受的生成请求。
+	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed {
+		if alternate := v1Alternative(endpoint, "/chat/completions", "/responses"); alternate != "" {
+			_ = response.Body.Close()
+			endpoint = alternate
+			response, err = h.post(ctx, endpoint, encoded)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if response.StatusCode != http.StatusOK {
+		_ = response.Body.Close()
+		return nil, fmt.Errorf("provider_http_%d", response.StatusCode)
+	}
+	h.routeMu.Lock()
+	h.route = endpoint
+	h.routeMu.Unlock()
+	return response, nil
+}
+
+func (h *HTTP) post(ctx context.Context, endpoint string, encoded []byte) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
 	if err != nil {
 		return nil, errors.New("invalid_http_request")
 	}
@@ -153,10 +185,6 @@ func (h *HTTP) open(ctx context.Context, messages []map[string]any, stream bool)
 			return nil, ctx.Err()
 		}
 		return nil, errors.New("provider_connection_error")
-	}
-	if response.StatusCode != http.StatusOK {
-		_ = response.Body.Close()
-		return nil, fmt.Errorf("provider_http_%d", response.StatusCode)
 	}
 	return response, nil
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -53,6 +54,54 @@ func TestHTTPPreservesInputAndProviderParameters(t *testing.T) {
 	})
 	if err != nil || len(results) != 2 || results[0].Proposal == nil || results[0].Proposal.Text != "显眼包" || results[1].CandidateID != "c1" {
 		t.Fatalf("results=%+v err=%v", results, err)
+	}
+}
+
+func TestPredictionUsesAndRemembersV1Route(t *testing.T) {
+	for _, suffix := range []string{"/chat/completions", "/responses"} {
+		t.Run(suffix, func(t *testing.T) {
+			var paths []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer route-fixture" || r.URL.Query().Get("version") != "test" {
+					t.Error("request identity changed")
+				}
+				if r.URL.Path == "/proxy"+suffix {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				if suffix == "/responses" {
+					writeDemoResponseDelta(w, `{"suggestions":[]}`, "stop")
+				} else {
+					writeDemoDelta(w, `{"suggestions":[]}`, "stop")
+					fmt.Fprint(w, "data: [DONE]\n\n")
+				}
+			}))
+			defer server.Close()
+			provider, err := NewHTTPWithKey(Config{Endpoint: server.URL + "/proxy" + suffix + "?version=test", Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256}, "route-fixture")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				if err := provider.Predict(context.Background(), protocol.PredictInput{}, nil, func(protocol.Suggestion) error { return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !reflect.DeepEqual(paths, []string{"/proxy" + suffix, "/proxy/v1" + suffix, "/proxy/v1" + suffix}) {
+				t.Fatalf("paths=%v", paths)
+			}
+		})
+	}
+}
+
+func TestPredictionDoesNotRetryProviderValidationErrors(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(http.StatusBadRequest) }))
+	defer server.Close()
+	provider, _ := NewHTTP(Config{Endpoint: server.URL + "/chat/completions", Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256})
+	err := provider.Predict(context.Background(), protocol.PredictInput{}, nil, func(protocol.Suggestion) error { return nil })
+	if err == nil || calls != 1 {
+		t.Fatalf("calls=%d err=%v", calls, err)
 	}
 }
 

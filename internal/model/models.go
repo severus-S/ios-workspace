@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"grayime/internal/config"
@@ -19,15 +18,8 @@ func ListModels(ctx context.Context, endpoint, key string) ([]string, error) {
 		return nil, err
 	}
 	addresses := []string{u.String()}
-	path := strings.TrimRight(u.Path, "/")
-	for _, suffix := range []string{"/models", "/model"} {
-		if prefix, found := strings.CutSuffix(path, suffix); found {
-			if !strings.HasSuffix(prefix, "/v1") {
-				u.Path, u.RawPath = prefix+"/v1"+suffix, ""
-				addresses = append(addresses, u.String())
-			}
-			break
-		}
+	if alternate := v1Alternative(endpoint, "/models", "/model"); alternate != "" {
+		addresses = append(addresses, alternate)
 	}
 	// 两次尝试共用截止时间，保留原地址优先级和同源鉴权。
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
