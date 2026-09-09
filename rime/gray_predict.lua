@@ -1,5 +1,5 @@
 -- 网络请求在辅助进程中完成；此模块只读取宿主线程设置的结果。
-local M = { translator = {}, filter = {} }
+local M = { filter = {} }
 local spelling = require("gray_spelling")
 
 local function quote(value)
@@ -24,25 +24,6 @@ local function predictions(context)
     result[#result + 1] = { first = first, last = last, text = fields[3] }
   end
   return result
-end
-
-function M.translator.init(env)
-  local dictionary = env.engine.schema.config:get_string("gray_prediction/reading_dictionary")
-  env.reverse = ReverseDb("build/" .. dictionary .. ".reverse.bin")
-end
-
-function M.translator.func(input, segment, env)
-  for index, word in ipairs(predictions(env.engine.context)) do
-    if word.first == segment.start and word.last == segment._end then
-      local valid, completion, corrected = spelling.match(word.text, input, env.reverse, env.engine.context:get_property("gray_allow_corrections") == "1")
-      if valid then
-        local label = corrected and "AI 纠错" or completion and "AI 补全" or "AI"
-        local candidate = Candidate("gray_prediction_" .. index, segment.start, segment._end, word.text, label)
-        candidate.quality = 1000000 - index
-        yield(candidate)
-      end
-    end
-  end
 end
 
 function M.filter.init(env)
@@ -90,12 +71,8 @@ function M.filter.func(translation, env)
     yield(candidate)
   end
   local function flush()
-    local locals, proposed, used, used_words = {}, {}, {}, {}
-    for _, candidate in ipairs(buffered) do
-      local index = tonumber(candidate.type:match("^gray_prediction_(%d+)$"))
-      if index then proposed[index] = candidate
-      else locals[#locals + 1] = candidate end
-    end
+    -- 此时表情、繁简转换和原生去重均已完成，AI 不参与此前的候选生成。
+    local locals, used, used_words = buffered, {}, {}
     tail_index = #locals
     local native_rows = {}
     for index, candidate in ipairs(locals) do
@@ -108,15 +85,23 @@ function M.filter.func(translation, env)
       used[1] = true
       used_words[locals[1].text .. ":" .. locals[1].start .. ":" .. locals[1]._end] = true
     end
-    for suggestion_index, word in ipairs(words) do
+    for _, word in ipairs(words) do
       local chosen, chosen_index = nil, nil
+      local reason = ""
       for index, candidate in ipairs(locals) do
         if candidate.text == word.text and candidate.start == word.first and candidate._end == word.last then
           chosen, chosen_index = candidate, index
           break
         end
       end
-      if not chosen then chosen = proposed[suggestion_index] end
+      if not chosen then
+        local valid, completion, corrected
+        valid, completion, corrected, reason = spelling.match(word.text, context.input:sub(word.first + 1, word.last), env.reverse, context:get_property("gray_allow_corrections") == "1")
+        if valid then
+          local label = corrected and "AI 纠错" or completion and "AI 补全" or "AI"
+          chosen = Candidate("gray_prediction", word.first, word.last, word.text, label)
+        end
+      end
       if chosen then
         accepted = accepted + 1
         local key = chosen.text .. ":" .. chosen.start .. ":" .. chosen._end
@@ -130,7 +115,6 @@ function M.filter.func(translation, env)
           emit(chosen, chosen_index and chosen_index - 1 or -1)
         end
       else
-        local _, _, _, reason = spelling.match(word.text, context.input:sub(word.first + 1, word.last), env.reverse, context:get_property("gray_allow_corrections") == "1")
         rejected[#rejected + 1] = quote(reason ~= "" and reason or "candidate_span_unavailable")
       end
     end
@@ -145,7 +129,7 @@ function M.filter.func(translation, env)
     if not flushed and #buffered < 32 then buffered[#buffered + 1] = candidate
     else
       if not flushed then flush() end
-      if not candidate.type:match("^gray_prediction_") then emit(candidate, tail_index); tail_index = tail_index + 1 end
+      emit(candidate, tail_index); tail_index = tail_index + 1
     end
   end
   if not flushed then flush() end

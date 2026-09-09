@@ -1,4 +1,4 @@
-param([string]$PackageDirectory = 'release/Gray-IME-0.1.1', [switch]$TSF, [switch]$SettingsOnly, [switch]$Responses, [switch]$TSFOnly, [string]$DataDirectory)
+param([string]$PackageDirectory = 'release/Gray-IME-0.1.1', [switch]$TSF, [switch]$SettingsOnly, [switch]$Responses, [switch]$TSFOnly, [switch]$EmojiOnly, [string]$DataDirectory)
 $ErrorActionPreference = 'Stop'
 $testRoot = Split-Path -Parent $PSScriptRoot
 $testPackagePath = if ([IO.Path]::IsPathRooted($PackageDirectory)) { $PackageDirectory } else { Join-Path $testRoot $PackageDirectory }
@@ -22,6 +22,7 @@ try {
     if ($TSFOnly) { $probeArguments += '--tsf-only' }
     elseif ($TSF) { $probeArguments += '--tsf' }
     elseif ($SettingsOnly) { $probeArguments += '--settings-only' }
+    elseif ($EmojiOnly) { $probeArguments += '--emoji-only' }
     & (Join-Path $testRoot 'build/gray-frontend-probe.exe') @probeArguments
     if ($LASTEXITCODE -ne 0) { throw "前端验证退出码为 $LASTEXITCODE，记录位于 $testDirectory" }
 } finally {

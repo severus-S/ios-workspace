@@ -23,7 +23,6 @@ variant = copy.deepcopy(base)
 variant['schema']['schema_id'] = 'gray_wanxiang'
 variant['schema']['name'] = 'Gray-IME · 万象语法'
 variant['schema']['dependencies'].append('gray_readings')
-variant['engine']['translators'].append('lua_translator@gray_prediction_translator')
 variant['engine']['filters'].append('lua_filter@gray_prediction_filter')
 variant['gray_prediction'] = {'reading_dictionary':'gray_readings'}
 # 参数采用所选雾凇版本自带的万象接入配方。

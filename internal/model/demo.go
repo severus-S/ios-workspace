@@ -91,6 +91,9 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 			if raw == "liushim" {
 				suggestions = []string{"流式喵"}
 			}
+			if raw == "jsj" {
+				suggestions = []string{"计算机"}
+			}
 			// 用错误读音验证宿主拒绝模型自报的错误拼音。
 			if raw == "xianyanp" {
 				suggestions = []string{"显眼包"}

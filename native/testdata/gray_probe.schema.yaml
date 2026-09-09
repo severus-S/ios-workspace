@@ -17,7 +17,6 @@ engine:
     - fallback_segmentor
   translators:
     - script_translator
-    - lua_translator@gray_prediction_translator
     - echo_translator
   filters:
     - lua_filter@gray_second_filter

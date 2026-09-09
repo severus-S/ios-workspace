@@ -104,6 +104,24 @@ void CaptureWindow(HWND window, const std::filesystem::path& file) {
   DeleteObject(bitmap); Gdiplus::GdiplusShutdown(token);
 }
 
+void CheckEmojiSelection(Input& input,Json& report) {
+  for (const auto key : {'1',' ','2'}) {
+    input.Clear();input.Type("jsj");const auto local=input.Candidates();
+    const auto until=GetTickCount64()+1800;bool preview=false;
+    while (GetTickCount64()<until) {
+      input.ProvideContext();
+      if (input.client.RefreshCandidates()) {input.Read();preview=preview || !input.context.aux.str.empty();}
+      Sleep(10);
+    }
+    const auto displayed=input.Candidates();
+    Require(displayed.size()>1 && displayed[0]["text"]==local[0]["text"],"emoji_changed_local_first");
+    const auto expected=displayed[key=='2' ? 1 : 0]["text"].get<std::string>();
+    input.Key(key);
+    report["checks"].push_back({{"check","emoji_display_matches_selection"},{"key",std::string(1,key)},{"displayed",displayed},{"expected",expected},{"committed",gray::UTF8(input.commit)},{"preview_seen",preview}});
+    Require(gray::UTF8(input.commit)==expected,"displayed_candidate_did_not_match_commit");
+  }
+}
+
 void CheckSettings(const std::filesystem::path& package, const std::filesystem::path& data, const std::wstring& desktop, Json& report) {
   Child settings;
   Launch(package/L"gray-settings.exe", L"--data-dir "+gray::QuoteArgument(data.wstring())+L" --pipe "+gray::QuoteArgument(gray::AssistPipeName()), desktop, settings);
@@ -208,6 +226,7 @@ int wmain(int argc, wchar_t** argv) {
     input.client.StartSession(); input.Read(); input.client.FocusIn();
     Require(input.client.Echo(), "frontend_session_failed");
     const bool tsf_only = argc == 5 && std::wstring(argv[4]) == L"--tsf-only";
+    const bool emoji_only = argc == 5 && std::wstring(argv[4]) == L"--emoji-only";
     if (!tsf_only) {
     input.Type("nihao");
     Require(!input.context.cinfo.candies.empty() && input.context.cinfo.candies[0].str == L"你好", "offline_local_candidate_failed");
@@ -221,6 +240,8 @@ int wmain(int argc, wchar_t** argv) {
     auto controller = FindWindowExW(HWND_MESSAGE, nullptr, L"GrayIMEPredictionController", nullptr);
     Require(controller != nullptr, "prediction_controller_missing");
     PostMessageW(controller, WM_APP+4212, 0, 0); Sleep(200);
+    CheckEmojiSelection(input,report);
+    if (!emoji_only) {
     input.Clear(); input.client.FocusOut(); input.Type("liushi");
     const auto local = input.Candidates();
     Require(input.Wait(L"流式"), "context_prediction_timeout");
@@ -278,6 +299,7 @@ int wmain(int argc, wchar_t** argv) {
 
     CheckSettings(package, data, desktop_name, report);
     input.client.StartSession();input.Read();input.client.FocusIn();
+    }
     } else {
       auto options = Control({{"kind","config_get"}})["config"]["options"];
       options["enabled"] = true; options["api_url"] = endpoint; options["model"] = "fixture-fast";
