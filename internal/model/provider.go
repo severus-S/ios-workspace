@@ -12,26 +12,18 @@ import (
 
 type Provider interface {
 	// 完整建议按模型顺序逐条回调，回调不得并发执行。
-	Predict(context.Context, protocol.PredictInput, *protocol.Scene, func(protocol.Suggestion) error) error
+	Predict(context.Context, protocol.PredictInput, *protocol.Scene, func(protocol.PredictionEvent) error) error
 	Analyze(context.Context, protocol.Frame) (protocol.Scene, error)
 }
 
 func ValidateSuggestion(p protocol.Suggestion, input protocol.PredictInput) error {
-	if p.CandidateID != "" && p.Proposal != nil {
-		return errors.New("ambiguous_prediction")
+	if !utf8.ValidString(p.Text) || utf8.RuneCountInString(p.Text) < 1 || utf8.RuneCountInString(p.Text) > 32 {
+		return errors.New("invalid_candidate_length")
 	}
-	if p.CandidateID != "" {
-		for _, candidate := range input.Candidates {
-			if candidate.ID == p.CandidateID {
-				return nil
-			}
-		}
-		return errors.New("invalid_candidate_id")
+	if strings.IndexFunc(p.Text, unicode.IsControl) >= 0 {
+		return errors.New("invalid_candidate_control_character")
 	}
-	if p.Proposal != nil {
-		return ValidateProposal(*p.Proposal)
-	}
-	return errors.New("empty_suggestion")
+	return nil
 }
 
 func ValidateProposal(word protocol.Proposal) error {

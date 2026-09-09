@@ -7,6 +7,7 @@ import (
 	"grayime/internal/protocol"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,7 @@ func responseEvent(w http.ResponseWriter, kind string, fields map[string]any) {
 	w.(http.Flusher).Flush()
 }
 
-func TestResponsesRequestAndIncrementalSuggestions(t *testing.T) {
+func TestResponsesTextStreamAndReasoning(t *testing.T) {
 	first := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]json.RawMessage
@@ -27,13 +28,13 @@ func TestResponsesRequestAndIncrementalSuggestions(t *testing.T) {
 			return
 		}
 		if r.URL.Path != "/prefix/v1/responses" || r.URL.Query().Get("api-version") != "test" || r.Header.Get("Authorization") != "Bearer fixture-key" {
-			t.Error("endpoint or credentials changed")
+			t.Error("request identity changed")
 		}
-		if string(body["stream"]) != "true" || string(body["max_output_tokens"]) != "256" || string(body["store"]) != "false" || len(body["instructions"]) == 0 || !strings.Contains(string(body["input"]), "xianyanb") {
-			t.Error("missing Responses request fields")
+		if string(body["stream"]) != "true" || string(body["max_output_tokens"]) != "256" || string(body["store"]) != "false" || !strings.Contains(string(body["input"]), "xianyanb") {
+			t.Error("missing response input")
 		}
 		if body["messages"] != nil || body["max_tokens"] != nil || body["reasoning_effort"] != nil {
-			t.Error("Chat fields leaked into Responses")
+			t.Error("Chat fields leaked")
 		}
 		var reasoning map[string]string
 		json.Unmarshal(body["reasoning"], &reasoning)
@@ -41,15 +42,14 @@ func TestResponsesRequestAndIncrementalSuggestions(t *testing.T) {
 			t.Error("reasoning parameters lost")
 		}
 		responseEvent(w, "response.reasoning_summary_text.delta", map[string]any{"delta": "ignored"})
-		responseEvent(w, "response.output_text.delta", map[string]any{"delta": `{"suggestions":[{"proposal":{"text":"显`})
-		responseEvent(w, "response.output_text.delta", map[string]any{"delta": `眼包","syllables":["xian","yan","bao"]}}`})
-		// 第二条只在首条已被用户侧收到后发送，防止实现退化为等待整段响应。
+		responseEvent(w, "response.output_text.delta", map[string]any{"delta": "显眼"})
+		responseEvent(w, "response.output_text.delta", map[string]any{"delta": "包\n"})
 		select {
 		case <-first:
 		case <-r.Context().Done():
 			return
 		}
-		responseEvent(w, "response.output_text.delta", map[string]any{"delta": `,{"candidate_id":"c1"}]}`})
+		responseEvent(w, "response.output_text.delta", map[string]any{"delta": "闲言包"})
 		responseEvent(w, "response.completed", map[string]any{"response": map[string]any{"status": "completed"}})
 	}))
 	defer server.Close()
@@ -57,34 +57,41 @@ func TestResponsesRequestAndIncrementalSuggestions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var accepted []protocol.Suggestion
-	err = provider.Predict(context.Background(), protocol.PredictInput{Snapshot: protocol.Snapshot{Input: "xianyanb"}, Candidates: []protocol.Candidate{{ID: "c1", Text: "先验包"}}}, nil, func(s protocol.Suggestion) error {
-		accepted = append(accepted, s)
-		if len(accepted) == 1 {
-			close(first)
+	var completed []string
+	err = provider.Predict(context.Background(), protocol.PredictInput{Snapshot: protocol.Snapshot{Input: "xianyanb"}}, nil, func(event protocol.PredictionEvent) error {
+		if event.Complete {
+			completed = append(completed, event.Text)
+			if len(completed) == 1 {
+				close(first)
+			}
 		}
 		return nil
 	})
-	if err != nil || len(accepted) != 2 || accepted[0].Proposal.Text != "显眼包" || accepted[1].CandidateID != "c1" {
-		t.Fatalf("%+v %v", accepted, err)
+	if err != nil || !reflect.DeepEqual(completed, []string{"显眼包", "闲言包"}) {
+		t.Fatalf("%v %v", completed, err)
 	}
 }
 
-func TestResponsesFailureKeepsOnlyCompleteSuggestions(t *testing.T) {
+func TestResponsesFailureKeepsOnlyCompleteLines(t *testing.T) {
 	for _, terminal := range []string{"response.failed", "response.incomplete", "error", "response.refusal.delta", "disconnect"} {
 		t.Run(terminal, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				responseEvent(w, "response.output_text.delta", map[string]any{"delta": `{"suggestions":[{"candidate_id":"c1"},{"proposal":{"text":"显`})
+				responseEvent(w, "response.output_text.delta", map[string]any{"delta": "流式\n显"})
 				if terminal != "disconnect" {
 					responseEvent(w, terminal, map[string]any{})
 				}
 			}))
 			defer server.Close()
 			provider, _ := NewHTTP(Config{Endpoint: server.URL + "/responses", Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256})
-			var accepted []protocol.Suggestion
-			err := provider.Predict(context.Background(), protocol.PredictInput{Candidates: []protocol.Candidate{{ID: "c1", Text: "流式"}}}, nil, func(s protocol.Suggestion) error { accepted = append(accepted, s); return nil })
-			if err == nil || len(accepted) != 1 || accepted[0].CandidateID != "c1" {
-				t.Fatalf("%+v %v", accepted, err)
+			var completed []string
+			err := provider.Predict(context.Background(), protocol.PredictInput{}, nil, func(event protocol.PredictionEvent) error {
+				if event.Complete {
+					completed = append(completed, event.Text)
+				}
+				return nil
+			})
+			if err == nil || !reflect.DeepEqual(completed, []string{"流式"}) {
+				t.Fatalf("%v %v", completed, err)
 			}
 		})
 	}
@@ -101,8 +108,8 @@ func TestResponsesImageRequestAndNonStreamText(t *testing.T) {
 	}))
 	defer server.Close()
 	provider, _ := NewHTTP(Config{Endpoint: server.URL + "/responses", Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256, ExtraBody: map[string]json.RawMessage{"thinking": json.RawMessage(`{"type":"disabled"}`)}})
-	scene, err := provider.Analyze(context.Background(), protocol.Frame{MIME: "image/png", Image: []byte("fixture-only")})
-	if err != nil || scene.Topic != "测试" {
-		t.Fatalf("%+v %v", scene, err)
+	value, err := provider.Analyze(context.Background(), protocol.Frame{MIME: "image/png", Image: []byte("fixture-only")})
+	if err != nil || value.Topic != "测试" {
+		t.Fatalf("%+v %v", value, err)
 	}
 }

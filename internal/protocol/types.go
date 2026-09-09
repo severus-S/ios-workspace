@@ -40,9 +40,12 @@ type Candidate struct {
 }
 
 type PredictInput struct {
-	Snapshot   Snapshot    `json:"snapshot"`
-	Candidates []Candidate `json:"candidates"`
-	Context    string      `json:"context"`
+	Snapshot          Snapshot    `json:"snapshot"`
+	Candidates        []Candidate `json:"candidates"`
+	Context           string      `json:"context"`
+	CompositionPrefix string      `json:"composition_prefix,omitempty"`
+	PendingInput      string      `json:"pending_input,omitempty"`
+	AllowCorrections  bool        `json:"allow_corrections"`
 }
 
 // Proposal 是模型提议，只有原生宿主通过独立读音校验后才成为候选。
@@ -52,8 +55,14 @@ type Proposal struct {
 }
 
 type Suggestion struct {
-	CandidateID string    `json:"candidate_id,omitempty"`
-	Proposal    *Proposal `json:"proposal,omitempty"`
+	Text string `json:"text"`
+}
+
+// Complete=false 表示当前行的预览，不能作为可选候选上屏。
+type PredictionEvent struct {
+	Text      string
+	Complete  bool
+	Rejection string
 }
 
 type Scene struct {
@@ -87,6 +96,8 @@ type Response struct {
 	Status      string             `json:"status"`
 	Snapshot    *Snapshot          `json:"snapshot,omitempty"`
 	Suggestions []Suggestion       `json:"suggestions,omitempty"`
+	Preview     string             `json:"preview,omitempty"`
+	Rejections  []string           `json:"rejections,omitempty"`
 	Sequence    int                `json:"sequence"`
 	Scene       *Scene             `json:"scene,omitempty"`
 	SceneKey    *SceneKey          `json:"scene_key,omitempty"`
@@ -138,6 +149,9 @@ func (r Request) Validate(now time.Time) error {
 			return errors.New("invalid_predict")
 		}
 		p := r.Predict
+		if len(p.PendingInput) > 512 || len(p.CompositionPrefix) > 2048 {
+			return errors.New("invalid_prediction_context")
+		}
 		s := p.Snapshot
 		if s.ID == "" || s.Session == "" || s.Schema == "" || s.FocusEpoch == 0 || s.CompositionVersion == 0 || s.CandidateVersion == 0 || s.Input == "" || len(s.Input) > 512 || s.Caret < 0 || s.Caret > len(s.Input) || !s.Scene.Valid() || len(p.Candidates) > 64 || len(p.Context) > 8192 {
 			return errors.New("invalid_snapshot")

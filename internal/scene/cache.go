@@ -108,7 +108,7 @@ func Suggestions(input protocol.PredictInput, value *protocol.Scene) []protocol.
 	for _, term := range value.Terms {
 		for _, candidate := range input.Candidates {
 			if candidate.Text == term {
-				result = append(result, protocol.Suggestion{CandidateID: candidate.ID})
+				result = append(result, protocol.Suggestion{Text: candidate.Text})
 				if len(result) == protocol.MaxSuggestions {
 					return result
 				}
@@ -129,7 +129,7 @@ func Suggestions(input protocol.PredictInput, value *protocol.Scene) []protocol.
 	}
 	for _, proposal := range value.Proposals {
 		if strings.HasPrefix(strings.Join(proposal.Syllables, ""), raw) {
-			result = append(result, protocol.Suggestion{Proposal: &proposal})
+			result = append(result, protocol.Suggestion{Text: proposal.Text})
 			if len(result) == protocol.MaxSuggestions {
 				return result
 			}

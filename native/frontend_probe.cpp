@@ -65,7 +65,9 @@ struct Input {
       Sleep(20);
       if (!client.RefreshCandidates()) continue;
       Read();
-      for (const auto& candidate : context.cinfo.candies) if (candidate.str == word) return true;
+      // 预览也会触发刷新，必须等目标词真正成为 AI 候选，不能命中原有本地词。
+      for (size_t i = 0; i < context.cinfo.candies.size(); ++i)
+        if (context.cinfo.candies[i].str == word && context.cinfo.comments[i].str.find(L"AI") != std::wstring::npos) return true;
     }
     return false;
   }
@@ -113,6 +115,8 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
   auto set = [&field](int id, const wchar_t* value) { SendMessageW(field(id), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(value)); };
   set(105, L"fixture-manual"); set(108, L"3210"); set(109, L"640");
   set(110, L"90"); set(111, L"300"); set(112, L"high");
+  set(304, L"1200");
+  SendMessageW(field(305), BM_SETCHECK, BST_UNCHECKED, 0);
   SendMessageW(window, WM_COMMAND, MAKEWPARAM(112, CBN_EDITCHANGE), reinterpret_cast<LPARAM>(field(112)));
   SendMessageW(field(113), BM_SETCHECK, BST_CHECKED, 0);
   SendMessageW(window, WM_COMMAND, MAKEWPARAM(113, BN_CLICKED), reinterpret_cast<LPARAM>(field(113)));
@@ -124,6 +128,7 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
   }
   Require(options["model"] == "fixture-manual" && options["timeout_ms"] == 3210 && options["max_output_tokens"] == 640 && options["debounce_ms"] == 90 && options["context_chars"] == 300, "settings_ui_save_failed");
   Require(options["extra_body"]["reasoning_effort"] == "high" && options["extra_body"]["thinking"]["type"] == "disabled", "thinking_controls_failed");
+  Require(options["request_interval_ms"] == 1200 && options["allow_corrections"] == false, "prediction_controls_failed");
   // 窗口只在本探针创建的桌面内显示，不切换用户正在使用的桌面。
   ShowWindow(window, SW_SHOWNOACTIVATE); UpdateWindow(window); Sleep(100);
   CaptureWindow(window, data/L"settings-preview.png");

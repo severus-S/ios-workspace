@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"strings"
 	"sync"
 	"time"
 
@@ -170,7 +169,7 @@ func (s *Session) Serve(ctx context.Context, conn net.Conn) error {
 			}
 			s.mu.Unlock()
 			if !current || taskCtx.Err() != nil {
-				result.Status, result.Suggestions, result.Scene = "discarded", nil, nil
+				result.Status, result.Suggestions, result.Scene, result.Preview = "discarded", nil, nil, ""
 			} else if err != nil {
 				result.Status, result.Error = "error", err.Error()
 			}
@@ -183,7 +182,7 @@ func (s *Session) Serve(ctx context.Context, conn net.Conn) error {
 func (s *Session) predict(ctx context.Context, conn net.Conn, request protocol.Request, lane string, running *task, started time.Time) (protocol.Response, error) {
 	result := protocol.Response{Version: protocol.Version, ID: request.ID, Status: "ok", Snapshot: &request.Predict.Snapshot}
 	seen := make(map[string]bool)
-	emit := func(suggestion protocol.Suggestion) error {
+	emit := func(event protocol.PredictionEvent) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -193,22 +192,20 @@ func (s *Session) predict(ctx context.Context, conn net.Conn, request protocol.R
 		if !current {
 			return context.Canceled
 		}
-		if err := model.ValidateSuggestion(suggestion, *request.Predict); err != nil {
-			return err
+		result.Preview = ""
+		if event.Rejection != "" {
+			if len(result.Rejections) < 16 {
+				result.Rejections = append(result.Rejections, event.Rejection)
+			}
+		} else if event.Complete {
+			if !seen[event.Text] && len(result.Suggestions) < protocol.MaxSuggestions {
+				seen[event.Text] = true
+				result.Suggestions = append(result.Suggestions, protocol.Suggestion{Text: event.Text})
+			}
+		} else {
+			result.Preview = event.Text
 		}
-		key := "existing/" + suggestion.CandidateID
-		if suggestion.Proposal != nil {
-			key = "new/" + suggestion.Proposal.Text + "/" + strings.Join(suggestion.Proposal.Syllables, " ")
-		}
-		if seen[key] {
-			return nil
-		}
-		if len(result.Suggestions) >= protocol.MaxSuggestions {
-			return errors.New("too_many_suggestions")
-		}
-		seen[key] = true
-		result.Suggestions = append(result.Suggestions, suggestion)
-		result.Sequence = len(result.Suggestions)
+		result.Sequence++
 		partial := result
 		partial.Status, partial.ElapsedMS = "partial", time.Since(started).Milliseconds()
 		s.write(conn, partial)
@@ -221,7 +218,7 @@ func (s *Session) predict(ctx context.Context, conn net.Conn, request protocol.R
 		if len(cached) > 0 {
 			result.Cached = true
 			for _, suggestion := range cached {
-				if err := emit(suggestion); err != nil {
+				if err := emit(protocol.PredictionEvent{Text: suggestion.Text, Complete: true}); err != nil {
 					return result, err
 				}
 			}
@@ -229,6 +226,8 @@ func (s *Session) predict(ctx context.Context, conn net.Conn, request protocol.R
 		}
 	}
 	err := s.provider.Predict(ctx, *request.Predict, cachedScene, emit)
+	result.Preview = ""
+	result.Sequence++
 	return result, err
 }
 

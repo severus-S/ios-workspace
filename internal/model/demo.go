@@ -57,59 +57,51 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 		var output any
 		if json.Unmarshal(body.Messages[1].Content, &text) == nil {
 			var input struct {
-				Input protocol.PredictInput `json:"input"`
-				Scene *protocol.Scene       `json:"scene"`
+				Input      string   `json:"待转换输入"`
+				Context    string   `json:"前文"`
+				Candidates []string `json:"本地候选"`
 			}
 			if json.Unmarshal([]byte(text), &input) != nil {
 				http.Error(w, "invalid fixture input", 400)
 				return
 			}
-			var suggestions []protocol.Suggestion
+			var suggestions []string
 			preferred, other := "流式", "刘氏"
-			if strings.Contains(input.Input.Context, "历史") {
+			if strings.Contains(input.Context, "历史") {
 				preferred, other = "刘氏", "流式"
 			}
-			for _, candidate := range input.Input.Candidates {
-				if candidate.Text == preferred {
-					suggestions = append(suggestions, protocol.Suggestion{CandidateID: candidate.ID})
+			for _, candidate := range input.Candidates {
+				if candidate == preferred {
+					suggestions = append(suggestions, candidate)
 				}
 			}
-			raw := input.Input.Snapshot.Input
+			raw := input.Input
 			if raw == "liushi" {
-				suggestions = append(suggestions, protocol.Suggestion{Proposal: &protocol.Proposal{Text: "流逝", Syllables: []string{"liu", "shi"}}})
+				suggestions = append(suggestions, "流逝")
 			}
-			for _, candidate := range input.Input.Candidates {
-				if candidate.Text == other {
-					suggestions = append(suggestions, protocol.Suggestion{CandidateID: candidate.ID})
+			for _, candidate := range input.Candidates {
+				if candidate == other {
+					suggestions = append(suggestions, candidate)
 				}
 			}
 			if strings.HasPrefix(raw, "xianyanb") {
-				suggestions = []protocol.Suggestion{
-					{Proposal: &protocol.Proposal{Text: "显眼包", Syllables: []string{"xian", "yan", "bao"}}},
-					{Proposal: &protocol.Proposal{Text: "闲言包", Syllables: []string{"xian", "yan", "bao"}}},
-				}
+				suggestions = []string{"显眼包", "闲言包"}
 			}
 			if raw == "liushim" {
-				suggestions = []protocol.Suggestion{{Proposal: &protocol.Proposal{Text: "流式喵", Syllables: []string{"liu", "shi", "miao"}}}}
+				suggestions = []string{"流式喵"}
 			}
 			// 用错误读音验证宿主拒绝模型自报的错误拼音。
 			if raw == "xianyanp" {
-				suggestions = []protocol.Suggestion{{Proposal: &protocol.Proposal{Text: "显眼包", Syllables: []string{"xian", "yan", "pao"}}}}
+				suggestions = []string{"显眼包"}
 			}
 			if !body.Stream {
 				http.Error(w, "fixture requires streaming prediction", 400)
 				return
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			writeDelta(w, `{"suggestions":[`, "")
-			for i, suggestion := range suggestions {
-				encoded, _ := json.Marshal(suggestion)
-				runes := []rune(string(encoded))
-				prefix := ""
-				if i > 0 {
-					prefix = ","
-				}
-				writeDelta(w, prefix+string(runes[:len(runes)/2]), "")
+			for _, suggestion := range suggestions {
+				runes := []rune(suggestion)
+				writeDelta(w, string(runes[:len(runes)/2]), "")
 				fragmentDelay := time.NewTimer(20 * time.Millisecond)
 				select {
 				case <-r.Context().Done():
@@ -117,9 +109,9 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 					return
 				case <-fragmentDelay.C:
 				}
-				writeDelta(w, string(runes[len(runes)/2:]), "")
+				writeDelta(w, string(runes[len(runes)/2:])+"\n", "")
 			}
-			writeDelta(w, "]}", "stop")
+			writeDelta(w, "", "stop")
 			if !responses {
 				_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 			}

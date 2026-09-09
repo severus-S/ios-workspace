@@ -4,56 +4,118 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"grayime/internal/protocol"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
-
-	"grayime/internal/protocol"
 )
 
-func TestHTTPPreservesInputAndProviderParameters(t *testing.T) {
-	firstSeen := make(chan struct{})
+func TestHTTPTextCandidatesArriveIncrementally(t *testing.T) {
+	previewSeen, firstSeen := make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]json.RawMessage
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Error("invalid request")
+			return
 		}
 		if string(body["stream"]) != "true" || string(body["thinking"]) != `{"type":"disabled"}` {
 			t.Error("provider parameters changed")
 		}
-		if !strings.Contains(string(body["messages"]), "xianyanb") {
-			t.Error("raw typed letters missing")
+		content := string(body["messages"])
+		if !strings.Contains(content, "xianyanb") || strings.Contains(content, "focus_epoch") || strings.Contains(content, "candidate_id") || strings.Contains(content, "snapshot") {
+			t.Error("model received internal metadata or lost input")
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		writeDemoDelta(w, `{"suggestions":[{"proposal":{"text":"显`, "")
-		writeDemoDelta(w, `眼包","syllables":["xian","yan","bao"]}}`, "")
-		// 在客户端收到第一条建议前不输出后续内容，验证真正的增量解码。
+		writeDemoDelta(w, "显", "")
+		select {
+		case <-previewSeen:
+		case <-r.Context().Done():
+			return
+		}
+		writeDemoDelta(w, "眼包\n", "")
 		select {
 		case <-firstSeen:
 		case <-r.Context().Done():
 			return
 		}
-		writeDemoDelta(w, `,{"candidate_id":"c1"}]}`, "stop")
-		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
-		w.(http.Flusher).Flush()
+		writeDemoDelta(w, "闲言包", "stop")
+		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer server.Close()
 	provider, err := NewHTTP(Config{Endpoint: server.URL, Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256, ExtraBody: map[string]json.RawMessage{"thinking": json.RawMessage(`{"type":"disabled"}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var results []protocol.Suggestion
-	err = provider.Predict(context.Background(), protocol.PredictInput{Snapshot: protocol.Snapshot{Input: "xianyanb"}, Candidates: []protocol.Candidate{{ID: "c1", Text: "先验包"}}}, nil, func(suggestion protocol.Suggestion) error {
-		results = append(results, suggestion)
-		if len(results) == 1 {
-			close(firstSeen)
+	var completed []string
+	preview := false
+	err = provider.Predict(context.Background(), protocol.PredictInput{Snapshot: protocol.Snapshot{Input: "xianyanb"}, Context: "这里有个"}, nil, func(event protocol.PredictionEvent) error {
+		if event.Complete {
+			completed = append(completed, event.Text)
+			if len(completed) == 1 {
+				close(firstSeen)
+			}
+		} else if event.Text != "" && !preview {
+			preview = true
+			close(previewSeen)
 		}
 		return nil
 	})
-	if err != nil || len(results) != 2 || results[0].Proposal == nil || results[0].Proposal.Text != "显眼包" || results[1].CandidateID != "c1" {
-		t.Fatalf("results=%+v err=%v", results, err)
+	if err != nil || !preview || !reflect.DeepEqual(completed, []string{"显眼包", "闲言包"}) {
+		t.Fatalf("completed=%v preview=%v err=%v", completed, preview, err)
+	}
+}
+
+func TestBadCandidateLineDoesNotDropFollowingLines(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeDemoDelta(w, strings.Repeat("测", 33)+"\n流式\n", "stop")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	provider, _ := NewHTTP(Config{Endpoint: server.URL, Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256})
+	var completed []string
+	rejected := 0
+	err := provider.Predict(context.Background(), protocol.PredictInput{}, nil, func(event protocol.PredictionEvent) error {
+		if event.Complete {
+			completed = append(completed, event.Text)
+		}
+		if event.Rejection != "" {
+			rejected++
+		}
+		return nil
+	})
+	if err != nil || rejected != 1 || !reflect.DeepEqual(completed, []string{"流式"}) {
+		t.Fatalf("completed=%v rejected=%d err=%v", completed, rejected, err)
+	}
+}
+
+func TestInterruptedStreamDoesNotCommitPartialLine(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeDemoDelta(w, "流式\n显", "") }))
+	defer server.Close()
+	provider, _ := NewHTTP(Config{Endpoint: server.URL, Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256})
+	var completed []string
+	err := provider.Predict(context.Background(), protocol.PredictInput{}, nil, func(event protocol.PredictionEvent) error {
+		if event.Complete {
+			completed = append(completed, event.Text)
+		}
+		return nil
+	})
+	if err == nil || !reflect.DeepEqual(completed, []string{"流式"}) {
+		t.Fatalf("completed=%v err=%v", completed, err)
+	}
+}
+
+func TestInvalidTextAndReservedConfigurationAreRejected(t *testing.T) {
+	for _, text := range []string{"", "带\t控制符", strings.Repeat("字", 33)} {
+		if ValidateSuggestion(protocol.Suggestion{Text: text}, protocol.PredictInput{}) == nil {
+			t.Fatalf("accepted %q", text)
+		}
+	}
+	for _, name := range []string{"messages", "input", "instructions", "stream"} {
+		_, err := NewHTTP(Config{Endpoint: "http://127.0.0.1:1", Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256, ExtraBody: map[string]json.RawMessage{name: json.RawMessage(`[]`)}})
+		if err == nil {
+			t.Fatalf("accepted reserved field %s", name)
+		}
 	}
 }
 
@@ -71,9 +133,9 @@ func TestPredictionUsesAndRemembersV1Route(t *testing.T) {
 					return
 				}
 				if suffix == "/responses" {
-					writeDemoResponseDelta(w, `{"suggestions":[]}`, "stop")
+					writeDemoResponseDelta(w, "流式\n", "stop")
 				} else {
-					writeDemoDelta(w, `{"suggestions":[]}`, "stop")
+					writeDemoDelta(w, "流式\n", "stop")
 					fmt.Fprint(w, "data: [DONE]\n\n")
 				}
 			}))
@@ -83,7 +145,7 @@ func TestPredictionUsesAndRemembersV1Route(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i := 0; i < 2; i++ {
-				if err := provider.Predict(context.Background(), protocol.PredictInput{}, nil, func(protocol.Suggestion) error { return nil }); err != nil {
+				if err := provider.Predict(context.Background(), protocol.PredictInput{}, nil, func(protocol.PredictionEvent) error { return nil }); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -99,43 +161,8 @@ func TestPredictionDoesNotRetryProviderValidationErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(http.StatusBadRequest) }))
 	defer server.Close()
 	provider, _ := NewHTTP(Config{Endpoint: server.URL + "/chat/completions", Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256})
-	err := provider.Predict(context.Background(), protocol.PredictInput{}, nil, func(protocol.Suggestion) error { return nil })
+	err := provider.Predict(context.Background(), protocol.PredictInput{}, nil, func(protocol.PredictionEvent) error { return nil })
 	if err == nil || calls != 1 {
 		t.Fatalf("calls=%d err=%v", calls, err)
-	}
-}
-
-func TestInvalidModelIdentityAndReservedConfigurationAreRejected(t *testing.T) {
-	input := protocol.PredictInput{Candidates: []protocol.Candidate{{ID: "c1", Text: "流失"}}}
-	for _, prediction := range []protocol.Suggestion{
-		{},
-		{CandidateID: "other"},
-		{CandidateID: "c1", Proposal: &protocol.Proposal{Text: "流式", Syllables: []string{"liu", "shi"}}},
-		{Proposal: &protocol.Proposal{Text: "流式", Syllables: []string{"liu"}}},
-	} {
-		if ValidateSuggestion(prediction, input) == nil {
-			t.Fatalf("accepted %+v", prediction)
-		}
-	}
-	_, err := NewHTTP(Config{Endpoint: "http://127.0.0.1:1", Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256, ExtraBody: map[string]json.RawMessage{"messages": json.RawMessage(`[]`)}})
-	if err == nil {
-		t.Fatal("configuration can replace the task instructions")
-	}
-}
-
-func TestTruncatedModelResponseIsNotApplied(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		writeDemoDelta(w, `{"suggestions":[{"candidate_id":"c1"},{"proposal":{"text":"显`, "length")
-	}))
-	defer server.Close()
-	provider, err := NewHTTP(Config{Endpoint: server.URL, Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var accepted []protocol.Suggestion
-	err = provider.Predict(context.Background(), protocol.PredictInput{Candidates: []protocol.Candidate{{ID: "c1", Text: "流式"}}}, nil, func(suggestion protocol.Suggestion) error { accepted = append(accepted, suggestion); return nil })
-	if err == nil || len(accepted) != 1 || accepted[0].CandidateID != "c1" {
-		t.Fatal("truncated output was accepted")
 	}
 }

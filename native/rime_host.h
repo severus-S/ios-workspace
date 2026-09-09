@@ -28,7 +28,7 @@ class RimeHost {
   RimeHost& operator=(const RimeHost&) = delete;
   void SetInput(const std::string& input);
   std::vector<Candidate> Candidates();
-  Json PredictRequest(const std::string& context, int timeout_ms = 3000);
+  Json PredictRequest(const std::string& context, int timeout_ms = 3000, bool allow_corrections = true);
   void InputChanged();
   bool Apply(const Json& response);
   std::string Select(size_t index);
@@ -37,11 +37,14 @@ class RimeHost {
   void ChangeFocus();
   int FinishAndExportLearning(const std::filesystem::path& file);
   std::string Version() const;
+  std::string GetInput() const;
+  std::string Preview() const;
+  Json Diagnostics() const;
  private:
   void CheckThread() const;
   std::string ReadCommit();
   void Invalidate();
-  std::string GetInput() const;
+  std::vector<Candidate> NativeCandidates();
   RimeApi* api_ = nullptr;
   RimeSessionId session_ = 0;
   bool owns_engine_ = true;
@@ -50,9 +53,9 @@ class RimeHost {
   uint64_t revision_ = 0, focus_ = 1;
   int64_t input_event_ms_ = 0, deadline_ms_ = 0;
   int last_sequence_ = 0;
+  uint64_t last_applied_revision_ = 0;
   bool frozen_ = false;
   Json active_, candidates_;
   Json accepted_suggestions_ = Json::array();
-  std::unordered_map<std::string, Candidate> origins_;
 };
 }

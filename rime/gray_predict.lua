@@ -1,5 +1,14 @@
 -- 网络请求在辅助进程中完成；此模块只读取宿主线程设置的结果。
 local M = { translator = {}, filter = {} }
+local spelling = require("gray_spelling")
+
+local function quote(value)
+  return '"' .. value:gsub('[%z\1-\31\\"]', function(char)
+    if char == '\\' then return '\\\\' end
+    if char == '"' then return '\\"' end
+    return string.format('\\u%04x', char:byte())
+  end) .. '"'
+end
 
 local function predictions(context)
   local payload = context:get_property("gray_prediction")
@@ -9,48 +18,12 @@ local function predictions(context)
   for row in (rows .. "\n"):gmatch("([^\n]+)\n") do
     local fields = {}
     for value in (row .. "\t"):gmatch("([^\t]*)\t") do fields[#fields + 1] = value end
-    if #fields ~= 6 or #result >= 8 then return {} end
-    local first, last, native_index = tonumber(fields[1]), tonumber(fields[2]), tonumber(fields[6])
+    if #fields ~= 3 or #result >= 8 then return {} end
+    local first, last = tonumber(fields[1]), tonumber(fields[2])
     if not first or not last or first < 0 or last <= first or last > #input then return {} end
-    if not native_index or native_index < -1 or native_index ~= math.floor(native_index) then return {} end
-    result[#result + 1] = { first = first, last = last, kind = fields[3], text = fields[4], code = fields[5], native_index = native_index }
+    result[#result + 1] = { first = first, last = last, text = fields[3] }
   end
   return result
-end
-
-local function valid_word(word, input, reverse)
-  local syllables, boundaries = {}, {}
-  local count = utf8.len(word.text)
-  if not count or count < 1 or count > 32 then return false end
-  local length = 0
-  for syllable in word.code:gmatch("%S+") do
-    if not syllable:match("^[a-z]+$") or #syllable > 6 then return false end
-    syllables[#syllables + 1] = syllable
-    length = length + #syllable
-    boundaries[length] = true
-  end
-  if #syllables ~= count then return false end
-  local joined, position = table.concat(syllables), 0
-  for char in input:gmatch(".") do
-    if char == "'" then
-      if not boundaries[position] then return false end
-    else
-      position = position + 1
-      if not char:match("[a-z]") or joined:sub(position, position) ~= char then return false end
-    end
-  end
-  if position == 0 then return false end
-  local index = 0
-  for _, char in utf8.codes(word.text) do
-    index = index + 1
-    local allowed = false
-    -- 使用 Rime 编译的独立反查表，不相信模型自行提供的读音。
-    for reading in reverse:lookup(utf8.char(char)):gmatch("%S+") do
-      if reading == syllables[index] then allowed = true; break end
-    end
-    if not allowed then return false end
-  end
-  return true, position < #joined
 end
 
 function M.translator.init(env)
@@ -60,10 +33,11 @@ end
 
 function M.translator.func(input, segment, env)
   for index, word in ipairs(predictions(env.engine.context)) do
-    if word.kind == "new" and word.first == segment.start and word.last == segment._end then
-      local valid, completion = valid_word(word, input, env.reverse)
+    if word.first == segment.start and word.last == segment._end then
+      local valid, completion, corrected = spelling.match(word.text, input, env.reverse, env.engine.context:get_property("gray_allow_corrections") == "1")
       if valid then
-        local candidate = Candidate("gray_prediction_" .. index, segment.start, segment._end, word.text, completion and "AI 补全" or "AI")
+        local label = corrected and "AI 纠错" or completion and "AI 补全" or "AI"
+        local candidate = Candidate("gray_prediction_" .. index, segment.start, segment._end, word.text, label)
         candidate.quality = 1000000 - index
         yield(candidate)
       end
@@ -74,6 +48,8 @@ end
 function M.filter.init(env)
   local context = env.engine.context
   env.last_input, env.last_caret = context.input, context.caret_pos
+  local dictionary = env.engine.schema.config:get_string("gray_prediction/reading_dictionary")
+  env.reverse = ReverseDb("build/" .. dictionary .. ".reverse.bin")
   env.property_connection = context.property_update_notifier:connect(function(ctx, name)
     if name ~= "gray_prediction" or ctx:get_property(name) == "" then return end
     -- set_property 由原生宿主在引擎线程调用，刷新不需要模拟按键。
@@ -86,10 +62,12 @@ function M.filter.init(env)
     if ctx.input ~= env.last_input or ctx.caret_pos ~= env.last_caret then
       env.last_input, env.last_caret = ctx.input, ctx.caret_pos
       ctx:set_property("gray_prediction", "")
+      ctx:set_property("gray_preview", "")
     end
   end)
   env.select_connection = context.select_notifier:connect(function(ctx)
     ctx:set_property("gray_prediction", "")
+    ctx:set_property("gray_preview", "")
   end)
 end
 
@@ -119,6 +97,12 @@ function M.filter.func(translation, env)
       else locals[#locals + 1] = candidate end
     end
     tail_index = #locals
+    local native_rows = {}
+    for index, candidate in ipairs(locals) do
+      native_rows[#native_rows + 1] = string.format('{"text":%s,"comment":%s,"start":%d,"end":%d,"native_index":%d}', quote(candidate.text), quote(candidate.comment or ""), candidate.start, candidate._end, index - 1)
+    end
+    context:set_property("gray_native_candidates", "[" .. table.concat(native_rows, ",") .. "]")
+    local accepted, rejected = 0, {}
     if #locals > 0 then
       emit(locals[1], 0)
       used[1] = true
@@ -127,14 +111,14 @@ function M.filter.func(translation, env)
     for suggestion_index, word in ipairs(words) do
       local chosen, chosen_index = nil, nil
       for index, candidate in ipairs(locals) do
-        if (word.kind ~= "existing" or index - 1 == word.native_index) and
-            candidate.text == word.text and candidate.start == word.first and candidate._end == word.last then
+        if candidate.text == word.text and candidate.start == word.first and candidate._end == word.last then
           chosen, chosen_index = candidate, index
           break
         end
       end
       if not chosen then chosen = proposed[suggestion_index] end
       if chosen then
+        accepted = accepted + 1
         local key = chosen.text .. ":" .. chosen.start .. ":" .. chosen._end
         if not used_words[key] and not used[chosen_index] then
           if chosen_index then
@@ -145,8 +129,12 @@ function M.filter.func(translation, env)
           used_words[key] = true
           emit(chosen, chosen_index and chosen_index - 1 or -1)
         end
+      else
+        local _, _, _, reason = spelling.match(word.text, context.input:sub(word.first + 1, word.last), env.reverse, context:get_property("gray_allow_corrections") == "1")
+        rejected[#rejected + 1] = quote(reason ~= "" and reason or "candidate_span_unavailable")
       end
     end
+    context:set_property("gray_diagnostics", string.format('{"received":%d,"accepted":%d,"rejections":[%s]}', #words, accepted, table.concat(rejected, ",")))
     for index = 2, #locals do
       if not used[index] then emit(locals[index], index - 1) end
     end

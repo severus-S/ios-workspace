@@ -2,65 +2,61 @@ package model
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"strings"
 
 	"grayime/internal/protocol"
+	"unicode/utf8"
 )
 
-// SSE 增量通过管道交给 JSON 解码器；一个对象完整时立即回调，不等待整个数组。
-func streamSuggestions(body io.Reader, cancel context.CancelFunc, readFragments func(io.Reader, func(string) error) error, emit func(protocol.Suggestion) error) error {
-	reader, writer := io.Pipe()
-	decoded := make(chan error, 1)
-	go func() {
-		err := decodeSuggestions(reader, emit)
-		_ = reader.CloseWithError(err)
-		if err != nil {
-			cancel()
+// 同一请求逐片更新当前行；只有换行或正常终态才把这一行变成候选。
+func streamCandidates(body io.Reader, readFragments func(io.Reader, func(string) error) error, emit func(protocol.PredictionEvent) error) error {
+	var line strings.Builder
+	oversized := false
+	finish := func() error {
+		text := strings.TrimSpace(line.String())
+		line.Reset()
+		if oversized {
+			oversized = false
+			return emit(protocol.PredictionEvent{Rejection: "candidate_line_too_long"})
 		}
-		decoded <- err
-	}()
-	err := readFragments(body, func(fragment string) error { _, err := io.WriteString(writer, fragment); return err })
-	_ = writer.CloseWithError(err)
-	decodeErr := <-decoded
-	if decodeErr != nil {
-		return decodeErr
-	}
-	return err
-}
-
-func decodeSuggestions(reader io.Reader, emit func(protocol.Suggestion) error) error {
-	decoder := json.NewDecoder(io.LimitReader(reader, 65537))
-	decoder.DisallowUnknownFields()
-	expect := func(want any) bool { token, err := decoder.Token(); return err == nil && token == want }
-	if !expect(json.Delim('{')) || !expect("suggestions") || !expect(json.Delim('[')) {
-		return errors.New("invalid_suggestions_json")
-	}
-	count := 0
-	for decoder.More() {
-		count++
-		if count > protocol.MaxSuggestions {
-			return errors.New("too_many_suggestions")
+		if text == "" {
+			return nil
 		}
-		var suggestion protocol.Suggestion
-		if decoder.Decode(&suggestion) != nil {
-			return errors.New("incomplete_suggestion")
+		if err := ValidateSuggestion(protocol.Suggestion{Text: text}, protocol.PredictInput{}); err != nil {
+			return emit(protocol.PredictionEvent{Rejection: err.Error()})
 		}
-		if err := emit(suggestion); err != nil {
-			return err
+		return emit(protocol.PredictionEvent{Text: text, Complete: true})
+	}
+	err := readFragments(body, func(fragment string) error {
+		for _, character := range fragment {
+			if character == '\r' {
+				continue
+			}
+			if character == '\n' {
+				if err := finish(); err != nil {
+					return err
+				}
+				continue
+			}
+			if !oversized {
+				line.WriteRune(character)
+				if utf8.RuneCountInString(line.String()) > 32 {
+					oversized = true
+				}
+			}
 		}
+		if !oversized && line.Len() > 0 {
+			return emit(protocol.PredictionEvent{Text: line.String()})
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	if !expect(json.Delim(']')) || !expect(json.Delim('}')) {
-		return errors.New("incomplete_suggestions_json")
-	}
-	var trailing any
-	if decoder.Decode(&trailing) != io.EOF {
-		return errors.New("trailing_model_output")
-	}
-	return nil
+	return finish()
 }
 
 func readSSE(reader io.Reader, emit func(string) error) error {

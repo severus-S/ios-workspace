@@ -16,7 +16,7 @@ type controlledProvider struct {
 	ignoreCancellation bool
 }
 
-func (p *controlledProvider) Predict(ctx context.Context, input protocol.PredictInput, _ *protocol.Scene, emit func(protocol.Suggestion) error) error {
+func (p *controlledProvider) Predict(ctx context.Context, input protocol.PredictInput, _ *protocol.Scene, emit func(protocol.PredictionEvent) error) error {
 	p.started <- input.Snapshot.ID
 	if input.Snapshot.ID == "first" {
 		if p.ignoreCancellation {
@@ -26,7 +26,7 @@ func (p *controlledProvider) Predict(ctx context.Context, input protocol.Predict
 			return ctx.Err()
 		}
 	}
-	return emit(protocol.Suggestion{CandidateID: "c1"})
+	return emit(protocol.PredictionEvent{Text: "流式", Complete: true})
 }
 
 func (*controlledProvider) Analyze(context.Context, protocol.Frame) (protocol.Scene, error) {

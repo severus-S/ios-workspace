@@ -60,7 +60,7 @@ func TestSceneProposalCanCompleteTypedPrefixWithoutCreatingWord(t *testing.T) {
 	input := protocol.PredictInput{Snapshot: protocol.Snapshot{Input: "xianyanb", Caret: 8}}
 	scene := &protocol.Scene{Proposals: []protocol.Proposal{{Text: "显眼包", Syllables: []string{"xian", "yan", "bao"}}}}
 	result := Suggestions(input, scene)
-	if len(result) != 1 || result[0].Proposal == nil || result[0].Proposal.Text != "显眼包" {
+	if len(result) != 1 || result[0].Text != "显眼包" {
 		t.Fatal("prefix did not reuse the scene proposal")
 	}
 	input.Snapshot.Input = "xianyang"

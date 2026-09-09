@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"grayime/internal/config"
 	"grayime/internal/localmodel"
@@ -22,10 +23,12 @@ type Control struct {
 	next             uint64
 	cache            scene.Cache
 	localModel       *localmodel.Manager
+	predictionGate   chan struct{}
+	lastPrediction   time.Time
 }
 
 func NewControl(store *config.Store) *Control {
-	return &Control{store: store, active: make(map[uint64]context.CancelFunc), localModel: localmodel.New(store.Directory())}
+	return &Control{store: store, active: make(map[uint64]context.CancelFunc), localModel: localmodel.New(store.Directory()), predictionGate: make(chan struct{}, 1)}
 }
 
 func (c *Control) begin(parent context.Context, screen bool) (*model.HTTP, context.Context, func(), error) {
@@ -62,12 +65,33 @@ func (c *Control) begin(parent context.Context, screen bool) (*model.HTTP, conte
 	return c.provider, ctx, func() { cancel(); c.mu.Lock(); delete(c.active, id); c.mu.Unlock() }, nil
 }
 
-func (c *Control) Predict(parent context.Context, input protocol.PredictInput, scene *protocol.Scene, emit func(protocol.Suggestion) error) error {
+func (c *Control) Predict(parent context.Context, input protocol.PredictInput, scene *protocol.Scene, emit func(protocol.PredictionEvent) error) error {
+	// 所有输入会话共享同一个生成许可，取消旧连接不允许新请求与之重叠。
+	select {
+	case c.predictionGate <- struct{}{}:
+	case <-parent.Done():
+		return parent.Err()
+	}
+	defer func() { <-c.predictionGate }()
+	interval := time.Duration(c.store.View().Options.RequestIntervalMS) * time.Millisecond
+	if delay := time.Until(c.lastPrediction.Add(interval)); delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-parent.Done():
+			return parent.Err()
+		}
+	}
+	if parent.Err() != nil {
+		return parent.Err()
+	}
 	provider, ctx, cleanup, err := c.begin(parent, false)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
+	c.lastPrediction = time.Now()
 	return provider.Predict(ctx, input, scene, emit)
 }
 

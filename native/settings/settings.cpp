@@ -19,7 +19,7 @@ constexpr UINT kSettingsChanged = WM_APP + 4212;
 enum ControlID { Enable = 101, URL, Key, ClearKey, Model, Models, ModelsURL, Timeout, Tokens, Debounce, Context,
                  Effort, DisableThinking, Extra, Save, Close, Status,
                  NavConnection = 201, NavGeneration, NavAdvanced, NavLocal,
-                 LocalEnable = 301, LocalDownload, LocalCancel };
+                 LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics };
 
 constexpr COLORREF Canvas = RGB(16,21,27), Sidebar = RGB(11,15,20), Field = RGB(23,31,40);
 constexpr COLORREF Border = RGB(42,54,66), Ink = RGB(229,235,242), Muted = RGB(134,151,168), Accent = RGB(116,210,164);
@@ -103,6 +103,10 @@ class SettingsWindow {
     Add(Effort, L"COMBOBOX", L"", CBS_DROPDOWN | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP);
     for (const wchar_t* value : {L"（不指定）", L"none", L"minimal", L"low", L"medium", L"high", L"xhigh", L"max"}) SendMessageW(controls_[Effort], CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(value));
     Add(DisableThinking, L"BUTTON", L"关闭思考", BS_AUTOCHECKBOX | WS_TABSTOP);
+    Label(50,L"最小发送间隔 / ms"); Add(Interval,L"EDIT",L"",ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP);
+    Add(Corrections,L"BUTTON",L"允许相邻字母纠错",BS_AUTOCHECKBOX | WS_TABSTOP);
+    Add(Diagnostics,L"BUTTON",L"查看预测诊断",BS_OWNERDRAW | WS_TABSTOP);
+    Label(51,L"最多一个预测请求在途；后续输入合并为最新状态。",true);
     Label(35, L"仅在所选服务支持时生效，也可在高级参数中自行调整。", true);
     Label(36, L"语境仅包含本输入法最近上屏的文字，切换输入框后重新开始。", true);
     Label(12, L"高级请求参数"); Label(37, L"JSON", true);
@@ -151,7 +155,7 @@ class SettingsWindow {
     visible.insert(page_ == 3 ? LocalEnable : Enable);
     frames_.clear();
     if (page_ == 0) visible.insert({3,4,5,23,24,31,32,33,URL,Key,ClearKey,Model,Models});
-    else if (page_ == 1) visible.insert({7,8,9,10,11,35,36,Timeout,Tokens,Debounce,Context,Effort,DisableThinking});
+    else if (page_ == 1) visible.insert({7,8,9,10,11,35,36,50,51,Timeout,Tokens,Debounce,Context,Effort,DisableThinking,Interval,Corrections,Diagnostics});
     else if (page_ == 2) visible.insert({6,12,13,34,37,ModelsURL,Extra});
     else { visible.insert({40,41,42,43,44,45,46,LocalDownload}); if (download_active_) visible.insert(LocalCancel); }
     for (auto [id, control] : controls_) ShowWindow(control, visible.count(id) ? SW_SHOWNA : SW_HIDE);
@@ -170,9 +174,11 @@ class SettingsWindow {
       Place(33, x, 450, width, 20); Place(23, x+20, 500, width-40, 24); Place(24, x+20, 532, width-40, 20);
     } else if (page_ == 1) {
       int column = (width-24)/2;
-      for (int i = 0; i < 4; ++i) { int left = x+(i%2)*(column+24), top = 181+(i/2)*108; Place(7+i, left, top, column, 22); Box(Timeout+i, left, top+30, column); }
-      Place(11, x, 411, width, 22); Box(Effort, x, 441, 260); Place(DisableThinking, x+290, 448, width-290, 26);
-      Place(35, x, 500, width, 20); Place(36, x, 540, width, 32);
+      const int labels[] = {7,8,9,50,10,11}, fields[] = {Timeout,Tokens,Debounce,Interval,Context,Effort};
+      for (int i = 0; i < 6; ++i) { int left = x+(i%2)*(column+24), top = 173+(i/2)*88; Place(labels[i], left, top, column, 22); Box(fields[i], left, top+27, column); }
+      Place(Corrections,x,438,column,26); Place(DisableThinking,x+column+24,438,column,26);
+      Place(35, x, 480, width, 20); Place(51,x,512,width,22);
+      Place(36, x, 548, width-155, 38); Place(Diagnostics,x+width-140,544,140,38);
     } else if (page_ == 2) {
       Place(6, x, 180, width, 22); Box(ModelsURL, x, 210, width); Place(34, x, 263, width, 20);
       Place(12, x, 312, width-80, 24); Place(37, x+width-42, 318, 42, 18); Box(Extra, x, 345, width, 208); Place(13, x, 568, width, 38);
@@ -229,11 +235,13 @@ class SettingsWindow {
     view_ = view; const auto& options = view.at("options");
     SendMessageW(controls_[Enable], BM_SETCHECK, options.value("enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(controls_[LocalEnable], BM_SETCHECK, options.value("local_model_enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(controls_[Corrections], BM_SETCHECK, options.value("allow_corrections", true) ? BST_CHECKED : BST_UNCHECKED, 0);
+    Text(Interval,std::to_string(options.value("request_interval_ms",1000)));
     for (auto [id, field] : std::vector<std::pair<int, const char*>>{{URL,"api_url"},{ModelsURL,"models_url"},{Model,"model"}}) Text(id, options.value(field, ""));
     for (auto [id, field] : std::vector<std::pair<int, const char*>>{{Timeout,"timeout_ms"},{Tokens,"max_output_tokens"},{Debounce,"debounce_ms"},{Context,"context_chars"}}) Text(id, std::to_string(options.at(field).get<int>()));
     Text(Extra, options.value("extra_body", gray::Json::object()).dump(2));
     Text(Key, ""); clear_key_ = false;
-    SetWindowTextW(controls_[32],view.value("has_key",false) ? L"已保存密钥 · 留空保持不变" : L"由 Windows 加密保存在本机");
+    SetWindowTextW(controls_[32],view.value("has_key",false) ? L"密钥已保存，输入框留空不会清除" : L"由 Windows 加密保存在本机");
     SendMessageW(controls_[Key], EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(view.value("has_key", false) ? L"已保存密钥，留空保持不变" : L"填写密钥，无鉴权服务可留空"));
     loading_ = false; SyncThinkingFromJSON();
     StatusText(L"设置已读取。密钥由 Windows 当前用户保护。");
@@ -282,6 +290,8 @@ class SettingsWindow {
     options["api_url"] = Text(URL); options["models_url"] = Text(ModelsURL); options["model"] = Text(Model);
     options["timeout_ms"] = Number(Timeout); options["max_output_tokens"] = Number(Tokens);
     options["debounce_ms"] = Number(Debounce); options["context_chars"] = Number(Context);
+    options["request_interval_ms"] = Number(Interval);
+    options["allow_corrections"] = SendMessageW(controls_[Corrections],BM_GETCHECK,0,0) == BST_CHECKED;
     options["extra_body"] = gray::Json::parse(Text(Extra));
     if (!options["extra_body"].is_object()) throw std::runtime_error("高级参数应为 JSON 对象");
     auto key = Text(Key); std::string action = !key.empty() ? "replace" : clear_key_ ? "clear" : "keep";
@@ -289,7 +299,7 @@ class SettingsWindow {
     Submit({{"kind", "config_save"}, {"config_update", {{"options", options}, {"key_action", action}, {"api_key", key}}}}, [this](gray::Json response) {
       EnableWindow(controls_[Save], TRUE);
       if (!Good(response)) return;
-      ApplyView(response.at("config")); StatusText(L"已保存，新请求将使用当前配置。");
+      ApplyView(response.at("config")); StatusText(response.at("config").value("has_key",false) ? L"已保存，密钥已加密保留。" : L"已保存，新请求将使用当前配置。");
       if (auto server = FindWindowExW(HWND_MESSAGE, nullptr, L"GrayIMEPredictionController", nullptr)) PostMessageW(server, kSettingsChanged, 0, 0);
     });
   }
@@ -308,6 +318,11 @@ class SettingsWindow {
       if (id == DisableThinking) ThinkingChanged();
       if (id == ClearKey) { clear_key_ = true; Text(Key, ""); StatusText(L"保存后将清除密钥。"); }
       if (id == Models) FetchModels();
+      if (id == Diagnostics) {
+        const auto path = directory_/L"prediction-status.json";
+        if (!std::filesystem::exists(path)) StatusText(L"还没有预测诊断记录，在线输入后会显示结果和拒绝原因。");
+        else ShellExecuteW(hwnd_,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+      }
       if (id == LocalDownload) DownloadLocalModel();
       if (id == LocalCancel && download_task_) { download_task_->Cancel(); download_task_ = nullptr; download_active_ = false; StatusText(L"已取消下载。"); ApplyLocalModel(gray::Json::object()); Layout(); }
       if (id == Save || id == IDOK) SaveSettings();
@@ -424,7 +439,7 @@ class SettingsWindow {
       auto found = self->frames_.find(static_cast<int>(id));
       if (found != self->frames_.end()) InvalidateRect(self->hwnd_,&found->second,FALSE);
     }
-    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable)) {
+    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable || id == Corrections)) {
       PAINTSTRUCT paint{}; auto dc = BeginPaint(control,&paint); self->PaintCheck(control,dc,static_cast<int>(id)); EndPaint(control,&paint); return 0;
     }
     auto result = DefSubclassProc(control,message,wparam,lparam);

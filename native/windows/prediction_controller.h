@@ -27,6 +27,7 @@ class PredictionController {
     std::unique_ptr<RimeHost> engine;
     std::unique_ptr<AssistTask> task;
     Json pending;
+    Json latest;
     std::wstring context;
     uint64_t generation = 0;
     ULONGLONG due = 0;
@@ -36,13 +37,20 @@ class PredictionController {
   void Tick();
   void Start(DWORD id, Session& session);
   void ApplySchema(Session& session);
+  void WriteDiagnostics(Session& session, const Json& response);
   static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
   RimeApi* api_;
   HWND window_ = nullptr;
   DWORD active_ = 0;
   bool enabled_ = false;
   bool local_model_ = false;
+  bool allow_corrections_ = true;
   int debounce_ms_ = 120, timeout_ms_ = 3000, context_chars_ = 512;
+  int request_interval_ms_ = 1000;
+  AssistTask* in_flight_ = nullptr;
+  ULONGLONG last_start_ = 0;
+  uint64_t requests_started_ = 0;
+  std::filesystem::path directory_;
   uint64_t config_request_ = 0;
   std::wstring pipe_;
   std::shared_ptr<DispatchQueue> dispatch_;

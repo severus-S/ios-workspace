@@ -17,6 +17,8 @@ type Options struct {
 	TimeoutMS         int                        `json:"timeout_ms"`
 	MaxOutputTokens   int                        `json:"max_output_tokens"`
 	DebounceMS        int                        `json:"debounce_ms"`
+	RequestIntervalMS int                        `json:"request_interval_ms"`
+	AllowCorrections  bool                       `json:"allow_corrections"`
 	ContextChars      int                        `json:"context_chars"`
 	ScreenEnabled     bool                       `json:"screen_enabled"`
 	ScreenIntervalMS  int                        `json:"screen_interval_ms"`
@@ -44,7 +46,7 @@ type ModelsQuery struct {
 }
 
 func Defaults() Options {
-	return Options{TimeoutMS: 3000, MaxOutputTokens: 512, DebounceMS: 120, ContextChars: 512,
+	return Options{TimeoutMS: 3000, MaxOutputTokens: 512, DebounceMS: 120, RequestIntervalMS: 1000, AllowCorrections: true, ContextChars: 512,
 		ScreenIntervalMS: 5000, ScreenTTLMS: 15000, ExtraBody: make(map[string]json.RawMessage)}
 }
 
@@ -82,6 +84,9 @@ func Endpoints(apiURL, modelsURL string) (string, string, error) {
 }
 
 func (o Options) Validate() error {
+	if o.RequestIntervalMS < 100 || o.RequestIntervalMS > 60000 {
+		return errors.New("invalid_request_interval")
+	}
 	if o.TimeoutMS < 100 || o.TimeoutMS > 60000 || o.MaxOutputTokens < 1 || o.MaxOutputTokens > 4096 || o.DebounceMS < 0 || o.DebounceMS > 2000 || o.ContextChars < 0 || o.ContextChars > 4096 || o.ScreenIntervalMS < 1000 || o.ScreenIntervalMS > 60000 || o.ScreenTTLMS < 1000 || o.ScreenTTLMS > 60000 {
 		return errors.New("invalid_limits")
 	}
