@@ -59,6 +59,7 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 			var input struct {
 				Input      string   `json:"待转换输入"`
 				Context    string   `json:"前文"`
+				After      string   `json:"光标后正文"`
 				Candidates []string `json:"本地候选"`
 			}
 			if json.Unmarshal([]byte(text), &input) != nil {
@@ -67,7 +68,7 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 			}
 			var suggestions []string
 			preferred, other := "流式", "刘氏"
-			if strings.Contains(input.Context, "历史") {
+			if strings.Contains(input.Context+input.After, "历史") {
 				preferred, other = "刘氏", "流式"
 			}
 			for _, candidate := range input.Candidates {

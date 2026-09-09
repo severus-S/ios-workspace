@@ -3,9 +3,12 @@ package service
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
+	"grayime/internal/appearance"
 	"grayime/internal/config"
 	"grayime/internal/localmodel"
 	"grayime/internal/model"
@@ -25,10 +28,12 @@ type Control struct {
 	localModel       *localmodel.Manager
 	predictionGate   chan struct{}
 	lastPrediction   time.Time
+	appearance       *appearance.Manager
 }
 
 func NewControl(store *config.Store) *Control {
-	return &Control{store: store, active: make(map[uint64]context.CancelFunc), localModel: localmodel.New(store.Directory()), predictionGate: make(chan struct{}, 1)}
+	executable, _ := os.Executable()
+	return &Control{store: store, active: make(map[uint64]context.CancelFunc), localModel: localmodel.New(store.Directory()), predictionGate: make(chan struct{}, 1), appearance: appearance.New(store.Directory(), filepath.Join(filepath.Dir(executable), "data"))}
 }
 
 func (c *Control) begin(parent context.Context, screen bool) (*model.HTTP, context.Context, func(), error) {
@@ -108,6 +113,16 @@ func (c *Control) Handle(ctx context.Context, request protocol.Request) protocol
 	response := protocol.Response{Version: 1, ID: request.ID, Status: "ok"}
 	var err error
 	switch request.Kind {
+	case "appearance_get", "appearance_save":
+		var view appearance.View
+		if request.Kind == "appearance_save" {
+			view, err = c.appearance.Save(*request.AppearanceUpdate)
+		} else {
+			view, err = c.appearance.View()
+		}
+		if err == nil {
+			response.Appearance = &view
+		}
 	case "config_get":
 		view := c.store.View()
 		response.Config = &view

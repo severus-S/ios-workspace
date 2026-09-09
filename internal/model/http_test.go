@@ -89,6 +89,49 @@ func TestBadCandidateLineDoesNotDropFollowingLines(t *testing.T) {
 	}
 }
 
+func TestCaretContextIsExplicitOnlyWhenFollowingTextExists(t *testing.T) {
+	for _, after := range []string{"", "随后讨论历史"} {
+		t.Run(fmt.Sprintf("after_%d", len(after)), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Messages []struct {
+						Content string `json:"content"`
+					} `json:"messages"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				var input map[string]any
+				if len(body.Messages) != 2 || json.Unmarshal([]byte(body.Messages[1].Content), &input) != nil {
+					t.Error("invalid model input")
+					return
+				}
+				if input["前文"] != "输入框原有和粘贴的正文" {
+					t.Error("field context was lost")
+				}
+				if after == "" {
+					if _, found := input["光标后正文"]; found {
+						t.Error("empty suffix was sent")
+					}
+					if _, found := input["光标位置"]; found {
+						t.Error("unneeded cursor field")
+					}
+				} else if input["光标后正文"] != after || input["光标位置"] == nil {
+					t.Error("cursor or following text missing")
+				}
+				writeDemoDelta(w, "流式\n", "stop")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer server.Close()
+			provider, _ := NewHTTP(Config{Endpoint: server.URL, Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256})
+			if err := provider.Predict(context.Background(), protocol.PredictInput{Context: "输入框原有和粘贴的正文", ContextAfter: after}, nil, func(protocol.PredictionEvent) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestInterruptedStreamDoesNotCommitPartialLine(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeDemoDelta(w, "流式\n显", "") }))
 	defer server.Close()

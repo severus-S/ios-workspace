@@ -46,7 +46,7 @@ type ModelsQuery struct {
 }
 
 func Defaults() Options {
-	return Options{TimeoutMS: 3000, MaxOutputTokens: 512, DebounceMS: 120, RequestIntervalMS: 1000, AllowCorrections: true, ContextChars: 512,
+	return Options{TimeoutMS: 3000, MaxOutputTokens: 512, DebounceMS: 600, RequestIntervalMS: 1000, AllowCorrections: true, ContextChars: 1000,
 		ScreenIntervalMS: 5000, ScreenTTLMS: 15000, ExtraBody: make(map[string]json.RawMessage)}
 }
 

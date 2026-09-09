@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"grayime/internal/appearance"
 	"grayime/internal/config"
 	"grayime/internal/localmodel"
 )
@@ -43,6 +44,7 @@ type PredictInput struct {
 	Snapshot          Snapshot    `json:"snapshot"`
 	Candidates        []Candidate `json:"candidates"`
 	Context           string      `json:"context"`
+	ContextAfter      string      `json:"context_after,omitempty"`
 	CompositionPrefix string      `json:"composition_prefix,omitempty"`
 	PendingInput      string      `json:"pending_input,omitempty"`
 	AllowCorrections  bool        `json:"allow_corrections"`
@@ -79,15 +81,16 @@ type Frame struct {
 }
 
 type Request struct {
-	Version        int                 `json:"version"`
-	ID             string              `json:"id"`
-	Kind           string              `json:"kind"`
-	DeadlineUnixMS int64               `json:"deadline_unix_ms"`
-	Predict        *PredictInput       `json:"predict,omitempty"`
-	Frame          *Frame              `json:"frame,omitempty"`
-	CancelID       string              `json:"cancel_id,omitempty"`
-	ConfigUpdate   *config.Update      `json:"config_update,omitempty"`
-	ModelsQuery    *config.ModelsQuery `json:"models_query,omitempty"`
+	Version          int                 `json:"version"`
+	ID               string              `json:"id"`
+	Kind             string              `json:"kind"`
+	DeadlineUnixMS   int64               `json:"deadline_unix_ms"`
+	Predict          *PredictInput       `json:"predict,omitempty"`
+	Frame            *Frame              `json:"frame,omitempty"`
+	CancelID         string              `json:"cancel_id,omitempty"`
+	ConfigUpdate     *config.Update      `json:"config_update,omitempty"`
+	ModelsQuery      *config.ModelsQuery `json:"models_query,omitempty"`
+	AppearanceUpdate *appearance.Options `json:"appearance_update,omitempty"`
 }
 
 type Response struct {
@@ -107,6 +110,7 @@ type Response struct {
 	Config      *config.View       `json:"config,omitempty"`
 	Models      []string           `json:"models,omitempty"`
 	LocalModel  *localmodel.Status `json:"local_model,omitempty"`
+	Appearance  *appearance.View   `json:"appearance,omitempty"`
 }
 
 func (r Request) Validate(now time.Time) error {
@@ -122,8 +126,14 @@ func (r Request) Validate(now time.Time) error {
 	if r.Kind == "clear_scene" {
 		return nil
 	}
-	if r.Kind == "config_get" || r.Kind == "local_model_status" || r.Kind == "local_model_download" {
+	if r.Kind == "config_get" || r.Kind == "local_model_status" || r.Kind == "local_model_download" || r.Kind == "appearance_get" {
 		return nil
+	}
+	if r.Kind == "appearance_save" {
+		if r.AppearanceUpdate == nil {
+			return errors.New("missing_appearance_update")
+		}
+		return r.AppearanceUpdate.Validate()
 	}
 	if r.Kind == "config_save" {
 		if r.ConfigUpdate == nil {
@@ -149,11 +159,11 @@ func (r Request) Validate(now time.Time) error {
 			return errors.New("invalid_predict")
 		}
 		p := r.Predict
-		if len(p.PendingInput) > 512 || len(p.CompositionPrefix) > 2048 {
+		if len(p.PendingInput) > 512 || len(p.CompositionPrefix) > 2048 || len(p.Context)+len(p.ContextAfter) > 4*4096 {
 			return errors.New("invalid_prediction_context")
 		}
 		s := p.Snapshot
-		if s.ID == "" || s.Session == "" || s.Schema == "" || s.FocusEpoch == 0 || s.CompositionVersion == 0 || s.CandidateVersion == 0 || s.Input == "" || len(s.Input) > 512 || s.Caret < 0 || s.Caret > len(s.Input) || !s.Scene.Valid() || len(p.Candidates) > 64 || len(p.Context) > 8192 {
+		if s.ID == "" || s.Session == "" || s.Schema == "" || s.FocusEpoch == 0 || s.CompositionVersion == 0 || s.CandidateVersion == 0 || s.Input == "" || len(s.Input) > 512 || s.Caret < 0 || s.Caret > len(s.Input) || !s.Scene.Valid() || len(p.Candidates) > 64 {
 			return errors.New("invalid_snapshot")
 		}
 		seen := make(map[string]bool)
