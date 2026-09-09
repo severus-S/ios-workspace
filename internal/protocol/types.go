@@ -3,6 +3,8 @@ package protocol
 import (
 	"errors"
 	"time"
+
+	"grayime/internal/config"
 )
 
 const Version = 1
@@ -67,13 +69,15 @@ type Frame struct {
 }
 
 type Request struct {
-	Version        int           `json:"version"`
-	ID             string        `json:"id"`
-	Kind           string        `json:"kind"`
-	DeadlineUnixMS int64         `json:"deadline_unix_ms"`
-	Predict        *PredictInput `json:"predict,omitempty"`
-	Frame          *Frame        `json:"frame,omitempty"`
-	CancelID       string        `json:"cancel_id,omitempty"`
+	Version        int                 `json:"version"`
+	ID             string              `json:"id"`
+	Kind           string              `json:"kind"`
+	DeadlineUnixMS int64               `json:"deadline_unix_ms"`
+	Predict        *PredictInput       `json:"predict,omitempty"`
+	Frame          *Frame              `json:"frame,omitempty"`
+	CancelID       string              `json:"cancel_id,omitempty"`
+	ConfigUpdate   *config.Update      `json:"config_update,omitempty"`
+	ModelsQuery    *config.ModelsQuery `json:"models_query,omitempty"`
 }
 
 type Response struct {
@@ -88,6 +92,8 @@ type Response struct {
 	Cached      bool         `json:"cached"`
 	ElapsedMS   int64        `json:"elapsed_ms"`
 	Error       string       `json:"error,omitempty"`
+	Config      *config.View `json:"config,omitempty"`
+	Models      []string     `json:"models,omitempty"`
 }
 
 func (r Request) Validate(now time.Time) error {
@@ -101,6 +107,21 @@ func (r Request) Validate(now time.Time) error {
 		return nil
 	}
 	if r.Kind == "clear_scene" {
+		return nil
+	}
+	if r.Kind == "config_get" {
+		return nil
+	}
+	if r.Kind == "config_save" {
+		if r.ConfigUpdate == nil {
+			return errors.New("missing_config_update")
+		}
+		return r.ConfigUpdate.Options.Validate()
+	}
+	if r.Kind == "models" {
+		if r.ModelsQuery == nil {
+			return errors.New("missing_models_query")
+		}
 		return nil
 	}
 	if r.DeadlineUnixMS <= now.UnixMilli() {

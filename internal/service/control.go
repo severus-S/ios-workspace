@@ -1,0 +1,124 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"grayime/internal/config"
+	"grayime/internal/model"
+	"grayime/internal/protocol"
+	"grayime/internal/scene"
+)
+
+// Control 在设置修改时取消旧接口的请求，配置与密钥使用同一版本快照。
+type Control struct {
+	store            *config.Store
+	mu               sync.Mutex
+	provider         *model.HTTP
+	providerRevision uint64
+	active           map[uint64]context.CancelFunc
+	next             uint64
+	cache            scene.Cache
+}
+
+func NewControl(store *config.Store) *Control {
+	return &Control{store: store, active: make(map[uint64]context.CancelFunc)}
+}
+
+func (c *Control) begin(parent context.Context, screen bool) (*model.HTTP, context.Context, func(), error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	view := c.store.View()
+	if !view.Options.Enabled {
+		return nil, nil, nil, errors.New("online_disabled")
+	}
+	if screen && !view.Options.ScreenEnabled {
+		return nil, nil, nil, errors.New("screen_disabled")
+	}
+	if c.provider == nil || c.providerRevision != view.Revision {
+		var key string
+		var err error
+		view, key, err = c.store.Snapshot()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		endpoint, _, err := config.Endpoints(view.Options.APIURL, view.Options.ModelsURL)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		c.provider, err = model.NewHTTPWithKey(model.Config{Endpoint: endpoint, Model: view.Options.Model, TimeoutMS: view.Options.TimeoutMS, MaxOutputTokens: view.Options.MaxOutputTokens, ExtraBody: view.Options.ExtraBody}, key)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		c.providerRevision = view.Revision
+	}
+	ctx, cancel := context.WithCancel(parent)
+	c.next++
+	id := c.next
+	c.active[id] = cancel
+	return c.provider, ctx, func() { cancel(); c.mu.Lock(); delete(c.active, id); c.mu.Unlock() }, nil
+}
+
+func (c *Control) Predict(parent context.Context, input protocol.PredictInput, scene *protocol.Scene, emit func(protocol.Suggestion) error) error {
+	provider, ctx, cleanup, err := c.begin(parent, false)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return provider.Predict(ctx, input, scene, emit)
+}
+
+func (c *Control) Analyze(parent context.Context, frame protocol.Frame) (protocol.Scene, error) {
+	provider, ctx, cleanup, err := c.begin(parent, true)
+	if err != nil {
+		return protocol.Scene{}, err
+	}
+	defer cleanup()
+	return provider.Analyze(ctx, frame)
+}
+
+func (c *Control) Handle(ctx context.Context, request protocol.Request) protocol.Response {
+	response := protocol.Response{Version: 1, ID: request.ID, Status: "ok"}
+	var err error
+	switch request.Kind {
+	case "config_get":
+		view := c.store.View()
+		response.Config = &view
+	case "config_save":
+		c.mu.Lock()
+		err = c.store.Save(*request.ConfigUpdate)
+		if err == nil {
+			c.cache.Clear()
+			for _, cancel := range c.active {
+				cancel()
+			}
+			c.provider = nil
+			view := c.store.View()
+			response.Config = &view
+		}
+		c.mu.Unlock()
+	case "models":
+		query := request.ModelsQuery
+		var endpoint string
+		_, endpoint, err = config.Endpoints(query.APIURL, query.ModelsURL)
+		key := query.APIKey
+		if err == nil && query.UseSavedKey {
+			var saved config.View
+			saved, key, err = c.store.Snapshot()
+			_, savedModels, savedErr := config.Endpoints(saved.Options.APIURL, saved.Options.ModelsURL)
+			if savedErr != nil || endpoint != savedModels {
+				err = errors.New("new_url_requires_key_choice")
+			}
+		}
+		if err == nil {
+			response.Models, err = model.ListModels(ctx, endpoint, key)
+		}
+	default:
+		err = errors.New("unknown_control_request")
+	}
+	if err != nil {
+		response.Status, response.Error = "error", err.Error()
+	}
+	return response
+}

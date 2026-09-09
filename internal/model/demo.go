@@ -15,6 +15,11 @@ import (
 func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"data":[{"id":"fixture-fast"},{"id":"fixture-vision"}]}`)
+			return
+		}
 		var body struct {
 			Stream   bool `json:"stream"`
 			Messages []struct {
@@ -69,6 +74,9 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 					{Proposal: &protocol.Proposal{Text: "闲言包", Syllables: []string{"xian", "yan", "bao"}}},
 				}
 			}
+			if raw == "liushim" {
+				suggestions = []protocol.Suggestion{{Proposal: &protocol.Proposal{Text: "流式喵", Syllables: []string{"liu", "shi", "miao"}}}}
+			}
 			// 用错误读音验证宿主拒绝模型自报的错误拼音。
 			if raw == "xianyanp" {
 				suggestions = []protocol.Suggestion{{Proposal: &protocol.Proposal{Text: "显眼包", Syllables: []string{"xian", "yan", "pao"}}}}
@@ -114,6 +122,8 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 	}
 	return provider, server.Close, nil
 }
+
+func (h *HTTP) Endpoint() string { return h.config.Endpoint }
 
 func writeDemoDelta(w http.ResponseWriter, content, finish string) {
 	var reason any

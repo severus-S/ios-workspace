@@ -21,7 +21,9 @@ type task struct {
 
 type Session struct {
 	provider model.Provider
+	control  *Control
 	cache    scene.Cache
+	cacheRef *scene.Cache
 	mu       sync.Mutex
 	writeMu  sync.Mutex
 	running  map[string]*task
@@ -29,7 +31,16 @@ type Session struct {
 }
 
 func New(provider model.Provider) *Session {
-	return &Session{provider: provider, running: make(map[string]*task)}
+	session := &Session{provider: provider, running: make(map[string]*task)}
+	session.cacheRef = &session.cache
+	return session
+}
+
+func NewManaged(control *Control) *Session {
+	session := New(control)
+	session.control = control
+	session.cacheRef = &control.cache
+	return session
 }
 
 func (s *Session) Serve(ctx context.Context, conn net.Conn) error {
@@ -52,6 +63,15 @@ func (s *Session) Serve(ctx context.Context, conn net.Conn) error {
 			s.write(conn, response)
 			continue
 		}
+		if request.Kind == "config_get" || request.Kind == "config_save" || request.Kind == "models" {
+			if s.control == nil {
+				response.Status, response.Error = "error", "settings_unavailable_in_demo"
+			} else {
+				response = s.control.Handle(ctx, request)
+			}
+			s.write(conn, response)
+			continue
+		}
 		if request.Kind == "cancel" {
 			s.mu.Lock()
 			for _, running := range s.running {
@@ -64,7 +84,7 @@ func (s *Session) Serve(ctx context.Context, conn net.Conn) error {
 			continue
 		}
 		if request.Kind == "clear_scene" {
-			s.cache.Clear()
+			s.cacheRef.Clear()
 			s.mu.Lock()
 			if running := s.running["scene"]; running != nil {
 				running.cancel()
@@ -82,7 +102,7 @@ func (s *Session) Serve(ctx context.Context, conn net.Conn) error {
 				continue
 			}
 			var state string
-			generation, state, response.Scene = s.cache.Begin(*request.Frame, time.Now())
+			generation, state, response.Scene = s.cacheRef.Begin(*request.Frame, time.Now())
 			response.SceneKey = &request.Frame.Key
 			if state != "analyze" {
 				response.Cached = state == "cached"
@@ -120,7 +140,7 @@ func (s *Session) Serve(ctx context.Context, conn net.Conn) error {
 				if err == nil && taskCtx.Err() == nil {
 					result.Scene = &value
 				}
-				if !s.cache.Complete(generation, result.Scene, time.Now()) && err == nil {
+				if !s.cacheRef.Complete(generation, result.Scene, time.Now()) && err == nil {
 					result.Status = "discarded"
 					result.Scene = nil
 				}
@@ -178,7 +198,7 @@ func (s *Session) predict(ctx context.Context, conn net.Conn, request protocol.R
 		s.write(conn, partial)
 		return nil
 	}
-	cachedScene := s.cache.Lookup(request.Predict.Snapshot.Scene, time.Now())
+	cachedScene := s.cacheRef.Lookup(request.Predict.Snapshot.Scene, time.Now())
 	// 新文字语境可能已经转换话题，不能被旧画面的缓存建议覆盖。
 	if request.Predict.Context == "" {
 		cached := scene.Suggestions(*request.Predict, cachedScene)

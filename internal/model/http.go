@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"grayime/internal/config"
 	"grayime/internal/protocol"
 )
 
@@ -33,8 +33,8 @@ type HTTP struct {
 }
 
 func NewHTTP(config Config) (*HTTP, error) {
-	u, err := url.Parse(config.Endpoint)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1"))) {
+	_, err := validEndpoint(config.Endpoint)
+	if err != nil {
 		return nil, errors.New("invalid_endpoint")
 	}
 	if config.Model == "" || config.TimeoutMS < 1 || config.TimeoutMS > 60000 || config.MaxOutputTokens < 1 || config.MaxOutputTokens > 4096 {
@@ -55,6 +55,24 @@ func NewHTTP(config Config) (*HTTP, error) {
 		}
 	}
 	return &HTTP{config: config, key: key, client: &http.Client{Timeout: time.Duration(config.TimeoutMS) * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+func validEndpoint(value string) (string, error) {
+	u, err := config.ParseHTTPURL(value)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
+func NewHTTPWithKey(config Config, key string) (*HTTP, error) {
+	config.APIKeyEnv = ""
+	provider, err := NewHTTP(config)
+	if err != nil {
+		return nil, err
+	}
+	provider.key = key
+	return provider, nil
 }
 
 func (h *HTTP) Predict(ctx context.Context, input protocol.PredictInput, scene *protocol.Scene, emit func(protocol.Suggestion) error) error {
