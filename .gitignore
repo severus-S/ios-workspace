@@ -1,0 +1,25 @@
+# 构建与临时工作目录
+/build/
+/dist/
+/release/
+/work/
+/.vs/
+
+# 个人词库、迁移原件、运行数据与本地凭据
+/private/
+/imports/
+/userdata/
+/runtime/
+/logs/
+/cache/
+/secrets/
+/.env
+/.env.*
+!/.env.example
+*.local.json
+*.local.yaml
+*.local.yml
+
+# 系统临时文件
+Thumbs.db
+.DS_Store
