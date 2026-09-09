@@ -1,4 +1,4 @@
-param([string]$Version = '0.1.0')
+param([string]$Version = '0.1.1')
 $ErrorActionPreference = 'Stop'
 $packageRoot = Split-Path -Parent $PSScriptRoot
 $packageDirectory = Join-Path $packageRoot "release/Gray-IME-$Version"
@@ -34,6 +34,7 @@ New-Item -ItemType Directory -Force -Path $licensesDirectory | Out-Null
 Copy-Item -LiteralPath (Join-Path $iceDirectory 'LICENSE') -Destination (Join-Path $licensesDirectory 'rime-ice-GPL-3.0.txt') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'work/weasel/LICENSE.txt') -Destination (Join-Path $licensesDirectory 'weasel-GPL-3.0.txt') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'work/upstream/boost_1_84_0/LICENSE_1_0.txt') -Destination (Join-Path $licensesDirectory 'boost.txt') -Force
+Copy-Item -LiteralPath (Join-Path $packageRoot 'work/gomodcache/gopkg.in/yaml.v3@v3.0.1/LICENSE') -Destination (Join-Path $licensesDirectory 'go-yaml-v3.txt') -Force
 $modelFiles = @(Get-ChildItem -LiteralPath $packageDirectory -Recurse -File -Filter '*.gram')
 if ($modelFiles.Count) { throw '默认安装包不得包含万象模型，请移除旧模型后重新打包' }
 $manifest = @{product='Gray-IME'; version=$Version; built_at=(Get-Date).ToUniversalTime().ToString('o'); upstream=(Get-Content -Raw -LiteralPath (Join-Path $packageRoot 'native/frontend-lock.json') | ConvertFrom-Json); files=@()}

@@ -10,4 +10,6 @@ Gray-IME 的 Windows 前端派生自 [小狼毫](https://github.com/rime/weasel)
 
 前端依赖 [Boost 1.84](https://www.boost.org/users/history/version_1_84_0.html)（Boost Software License 1.0），JSON 解析使用 [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0)（MIT）。Weasel 随附的 WinSparkle、WTL、WIL 等依赖保留上游许可约定。
 
+候选与外观配置的 YAML 读写采用 [go-yaml v3.0.1](https://github.com/go-yaml/yaml/tree/v3.0.1)，MIT / Apache-2.0，依赖版本固定在 `go.mod` 与 `go.sum`；本包附有其许可证。
+
 可选下载的 [万象 LTS 简体语法模型](https://github.com/amzxyz/RIME-LMDG/releases/tag/LTS) 作者为 amzxyz 等项目贡献者，采用 CC-BY-4.0。模型未经修改，默认安装包不含模型。下载地址、大小与 SHA-256 在源码 `internal/localmodel/catalog.json` 中固定。
