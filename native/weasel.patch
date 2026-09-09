@@ -1103,7 +1103,7 @@ index 41d8f0d..650479d 100644
        }
        if (!dir.empty() && fs::exists(dir))
 diff --git a/WeaselTSF/Register.cpp b/WeaselTSF/Register.cpp
-index ec44839..d124279 100644
+index ec44839..9af434f 100644
 --- a/WeaselTSF/Register.cpp
 +++ b/WeaselTSF/Register.cpp
 @@ -1,4 +1,4 @@
@@ -1130,15 +1130,6 @@ index ec44839..d124279 100644
  
    WCHAR achIconFile[MAX_PATH];
    ULONG cchIconFile =
-@@ -77,7 +77,7 @@ BOOL RegisterProfiles() {
-     return pInputProcessorProfileMgr->RegisterProfile(
-         c_clsidTextService, langId, c_guidProfile, text_service_desc_str,
-         text_service_desc_len, achIconFile, cchIconFile, TEXTSERVICE_ICON_INDEX,
--        hkl, 0, enable, 0);
-+        hkl, 0, FALSE, 0);
-   };
- 
-   const auto hkl_hans = FindIME(TEXTSERVICE_LANGID_HANS);
 diff --git a/WeaselTSF/Server.cpp b/WeaselTSF/Server.cpp
 index e9a3633..8238c3e 100644
 --- a/WeaselTSF/Server.cpp

@@ -41,6 +41,7 @@ int wmain(int argc, wchar_t** argv) {
   TF_INPUTPROCESSORPROFILE profile{};
   hr = profiles->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, gray::Language, gray::TextServiceCLSID, gray::TextServiceProfile, nullptr, &profile);
   nlohmann::json report{{"registered",SUCCEEDED(hr)},{"enabled",SUCCEEDED(hr) && !!(profile.dwFlags & TF_IPP_FLAG_ENABLED)},
+      {"enumerated_enabled",SUCCEEDED(hr) && !!(profile.dwFlags & TF_IPP_FLAG_ENABLED)},
       {"clsid",gray::UTF8(GUIDText(gray::TextServiceCLSID))},{"profile",gray::UTF8(GUIDText(gray::TextServiceProfile))},
       {"x64_dll",gray::UTF8(ServerPath(KEY_WOW64_64KEY))},{"x86_dll",gray::UTF8(ServerPath(KEY_WOW64_32KEY))},{"operation_ok",!!changed}};
   Microsoft::WRL::ComPtr<ITfInputProcessorProfiles> legacy;

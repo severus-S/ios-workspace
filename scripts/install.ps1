@@ -103,6 +103,7 @@ if ($Uninstall) {
     $afterText = & (Join-Path $installTarget 'gray-profile.exe') --enable
     if ($LASTEXITCODE -ne 0) { throw '系统注册完成，但为当前用户启用输入法失败' }
     $after = $afterText | ConvertFrom-Json
+    if (-not $after.enumerated_enabled) { throw '当前用户已启用，但系统仍将该输入法列为停用，安装尚未完成' }
     if ($before.default_clsid -and $after.default_clsid -ne $before.default_clsid) { throw '默认输入法发生变化，请检查 Windows 语言设置' }
     New-Item -ItemType Directory -Path $shortcutDirectory -Force | Out-Null
     $shell = New-Object -ComObject WScript.Shell
