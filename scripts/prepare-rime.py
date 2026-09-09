@@ -7,6 +7,18 @@ import yaml
 root = Path(__file__).resolve().parent.parent
 destination = Path(sys.argv[1])
 base = yaml.load((root/'work/rime-ice/rime_ice.schema.yaml').read_text(encoding='utf-8'),Loader=yaml.CSafeLoader)
+# 个人词汇是独立补充表，继续使用原有的 rime_ice 用户学习库。
+base['translator']['dictionary'] = 'gray_ime'
+base['translator']['user_dict'] = 'rime_ice'
+base['engine']['translators'].insert(0,'table_translator@gray_user_phrases')
+base['gray_user_phrases'] = {'dictionary':'','user_dict':'gray_user_phrases','db_class':'stabledb','enable_completion':False,'enable_sentence':False,'initial_quality':99}
+destination.mkdir(parents=True,exist_ok=True)
+(destination/'rime_ice.schema.yaml').write_text(yaml.safe_dump(base,allow_unicode=True,sort_keys=False),encoding='utf-8')
+header,tail=(root/'work/rime-ice/rime_ice.dict.yaml').read_text(encoding='utf-8').split('...\n',1)
+dictionary=yaml.load(header,Loader=yaml.CSafeLoader)
+dictionary['name']='gray_ime'
+dictionary['import_tables'].append('gray_user_words')
+(destination/'gray_ime.dict.yaml').write_text('---\n'+yaml.safe_dump(dictionary,allow_unicode=True,sort_keys=False)+'...\n'+tail,encoding='utf-8')
 variant = copy.deepcopy(base)
 variant['schema']['schema_id'] = 'gray_wanxiang'
 variant['schema']['name'] = 'Gray-IME · 万象语法'

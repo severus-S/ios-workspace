@@ -6,7 +6,7 @@ New-Item -ItemType Directory -Force -Path $packageDirectory | Out-Null
 foreach ($name in @('GrayIMEServer.exe', 'GrayIMEDeployer.exe', 'grayime.dll', 'grayimex64.dll', 'rime.dll', 'WinSparkle.dll')) {
     Copy-Item -LiteralPath (Join-Path $packageRoot "work/weasel/output/$name") -Destination $packageDirectory -Force
 }
-foreach ($name in @('gray-assist.exe', 'gray-settings.exe', 'gray-profile.exe')) {
+foreach ($name in @('gray-assist.exe', 'gray-settings.exe', 'gray-profile.exe', 'gray-dict.exe')) {
     Copy-Item -LiteralPath (Join-Path $packageRoot "build/$name") -Destination $packageDirectory -Force
 }
 foreach ($name in @('install.ps1','install.cmd')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $packageDirectory -Force }
@@ -26,6 +26,7 @@ foreach ($name in @('cn_dicts', 'en_dicts', 'lua', 'opencc')) {
 }
 Get-ChildItem -LiteralPath (Join-Path $packageRoot 'rime/profiles') -File | Copy-Item -Destination $dataDirectory -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'rime/gray_predict.lua') -Destination (Join-Path $dataDirectory 'lua/gray_predict.lua') -Force
+Copy-Item -LiteralPath (Join-Path $packageRoot 'rime/gray_spelling.lua') -Destination (Join-Path $dataDirectory 'lua/gray_spelling.lua') -Force
 & python (Join-Path $PSScriptRoot 'prepare-rime.py') $dataDirectory
 if ($LASTEXITCODE -ne 0) { throw '可选语法方案生成失败' }
 $licensesDirectory = Join-Path $packageDirectory 'licenses'

@@ -4,5 +4,6 @@ name: gray_readings
 version: '0.1'
 sort: original
 import_tables:
+  - gray_user_readings
   - cn_dicts/8105
 ...

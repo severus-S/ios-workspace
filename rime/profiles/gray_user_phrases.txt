@@ -1,0 +1,4 @@
+# Rime table
+# coding: utf-8
+#@/db_name	gray_user_phrases.txt
+#@/db_type	tabledb

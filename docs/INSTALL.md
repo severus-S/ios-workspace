@@ -16,4 +16,30 @@ Responses 请求使用 `instructions`、`input` 和 `max_output_tokens`，设置
 
 在线预测和万象语法增强默认均关闭。选择本地增强页的下载按钮才会下载约 420 MB 的万象 LTS 简体语法模型，下载验证成功后可以启用并保存。该模型独立运行，无需在线 API；本版仍使用雾凇词库。关闭增强后恢复普通雾凇方案。初次部署词库可能需要稍等片刻。
 
-个人设置、学习词库和可选模型保存在 `%APPDATA%\Gray-IME`。卸载可以使用 Windows 的“已安装的应用”，也可以执行 `install.cmd -Uninstall`；卸载会保留个人目录。微软拼音词库迁移、屏幕语境及真实在线模型效果尚未包含在本版验证范围内。
+生成设置中的“触发停顿”控制停止打字多久后准备请求；“最小发送间隔”独立控制发送频率，默认 1000 ms。全局最多一个预测请求在途，继续输入时合并最新状态，不逐键取消重发。模型输出中的完整行成为候选，未完成的一行只显示生成预览。允许相邻字母纠错时，本地首选仍保持不变；纠错候选带有单独标记。“查看预测诊断”打开本地状态文件，其中包含错误和拒绝原因，不记录输入正文或密钥。
+
+个人设置、学习词库和可选模型保存在 `%APPDATA%\Gray-IME`。卸载可以使用 Windows 的“已安装的应用”，也可以执行 `install.cmd -Uninstall`；卸载会保留个人目录。屏幕语境和真实在线模型效果尚未包含在本版验证范围内。
+
+## 微软拼音导入
+
+在 PowerShell 中运行，替换导出文件的实际路径：
+
+```powershell
+$grayDirectory = "$env:ProgramFiles\Gray-IME\0.1.0"
+& "$grayDirectory\gray-dict.exe" import 'C:\导出\ChsPinyinUDL.dat' 'C:\导出\UserDefinedPhrase.dat' 'C:\导出\custom_dictionary.txt'
+Start-Process -FilePath "$grayDirectory\GrayIMEDeployer.exe" -ArgumentList '/deploy' -WindowStyle Hidden -Wait
+& "$grayDirectory\gray-dict.exe" list
+```
+
+可以只提供已有的文件。DAT 自学习词保留拼音，自定义短语保留编码和候选位置。纯文本中已经被 DAT 覆盖的词标记为已覆盖，其余没有编码的行只保存为参考，不猜测编码。原始词频保留为未知，不将短语候选位置当作使用频次。
+
+每次导入返回 `ms-...` 批次编号。源文件副本和转换明细在个人目录的 `imports` 下；生成的词典属于本地个人数据。基础词典通过 `gray_ime` 加载自学习补充词，用户学习继续使用原来的 `rime_ice` 数据库，自定义短语使用独立的固定词表。
+
+撤销时使用查询得到的实际编号，再重新部署：
+
+```powershell
+& "$grayDirectory\gray-dict.exe" undo 'ms-实际批次编号'
+Start-Process -FilePath "$grayDirectory\GrayIMEDeployer.exe" -ArgumentList '/deploy' -WindowStyle Hidden -Wait
+```
+
+撤销按其他有效批次重新生成词表，保留其他来源的共同词条、源文件和 Rime 后续学习。工具检测到生成文件被手动修改时会停止，避免覆盖手动内容。

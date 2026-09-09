@@ -1,0 +1,7 @@
+# 用户目录中的同名文件由导入管理器生成，此处为空词表。
+---
+name: gray_user_words
+version: '1'
+sort: by_weight
+use_preset_vocabulary: false
+...
