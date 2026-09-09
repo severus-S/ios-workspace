@@ -1,5 +1,7 @@
 # 深色、平面、直角候选窗；保留雾凇原有候选排列方式。
 patch:
+  # 关闭光标附近的中英文状态提示，正常候选窗仍保留。
+  show_notifications: false
   style/color_scheme: gray_flat
   style/color_scheme_dark: gray_flat
   style/layout/corner_radius: 0
