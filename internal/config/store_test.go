@@ -59,3 +59,12 @@ func TestEndpointsAcceptBaseAndCompleteURLs(t *testing.T) {
 		t.Fatal("custom models URL or query was lost")
 	}
 }
+
+func TestResponsesEndpointsPreservePrefixAndQuery(t *testing.T) {
+	for _, address := range []string{"https://example.invalid/proxy/v1/responses?version=1", "https://example.invalid/proxy/v1/responses/?version=1"} {
+		endpoint, models, err := Endpoints(address, "")
+		if err != nil || endpoint != "https://example.invalid/proxy/v1/responses?version=1" || models != "https://example.invalid/proxy/v1/models?version=1" {
+			t.Fatalf("%q %q %v", endpoint, models, err)
+		}
+	}
+}

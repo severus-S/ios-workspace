@@ -9,18 +9,19 @@ import (
 
 // Options 只保存用户可编辑的设置，密钥由 Store 单独使用 DPAPI 保护。
 type Options struct {
-	Enabled          bool                       `json:"enabled"`
-	APIURL           string                     `json:"api_url"`
-	ModelsURL        string                     `json:"models_url"`
-	Model            string                     `json:"model"`
-	TimeoutMS        int                        `json:"timeout_ms"`
-	MaxOutputTokens  int                        `json:"max_output_tokens"`
-	DebounceMS       int                        `json:"debounce_ms"`
-	ContextChars     int                        `json:"context_chars"`
-	ScreenEnabled    bool                       `json:"screen_enabled"`
-	ScreenIntervalMS int                        `json:"screen_interval_ms"`
-	ScreenTTLMS      int                        `json:"screen_ttl_ms"`
-	ExtraBody        map[string]json.RawMessage `json:"extra_body"`
+	Enabled           bool                       `json:"enabled"`
+	LocalModelEnabled bool                       `json:"local_model_enabled"`
+	APIURL            string                     `json:"api_url"`
+	ModelsURL         string                     `json:"models_url"`
+	Model             string                     `json:"model"`
+	TimeoutMS         int                        `json:"timeout_ms"`
+	MaxOutputTokens   int                        `json:"max_output_tokens"`
+	DebounceMS        int                        `json:"debounce_ms"`
+	ContextChars      int                        `json:"context_chars"`
+	ScreenEnabled     bool                       `json:"screen_enabled"`
+	ScreenIntervalMS  int                        `json:"screen_interval_ms"`
+	ScreenTTLMS       int                        `json:"screen_ttl_ms"`
+	ExtraBody         map[string]json.RawMessage `json:"extra_body"`
 }
 
 type View struct {
@@ -55,7 +56,7 @@ func ParseHTTPURL(value string) (*url.URL, error) {
 	return u, nil
 }
 
-// 同时接受基础地址和 chat/completions 完整地址，查询参数原样保留。
+// 完整 responses 地址明确选择 Responses；基础地址保持原来的 Chat 协议。
 func Endpoints(apiURL, modelsURL string) (string, string, error) {
 	u, err := ParseHTTPURL(apiURL)
 	if err != nil {
@@ -63,7 +64,11 @@ func Endpoints(apiURL, modelsURL string) (string, string, error) {
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	base := strings.TrimSuffix(u.Path, "/chat/completions")
-	u.Path = base + "/chat/completions"
+	if strings.HasSuffix(u.Path, "/responses") {
+		base = strings.TrimSuffix(u.Path, "/responses")
+	} else {
+		u.Path = base + "/chat/completions"
+	}
 	u.RawPath = ""
 	completion := u.String()
 	u.Path = base + "/models"
@@ -93,7 +98,7 @@ func (o Options) Validate() error {
 	}
 	for key, raw := range o.ExtraBody {
 		switch key {
-		case "model", "messages", "stream", "max_tokens", "tools", "tool_choice":
+		case "model", "messages", "input", "instructions", "stream", "max_tokens", "max_output_tokens", "tools", "tool_choice", "previous_response_id", "conversation", "background":
 			return errors.New("reserved_parameter: " + key)
 		}
 		if !json.Valid(raw) {

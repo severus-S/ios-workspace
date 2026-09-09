@@ -11,6 +11,11 @@ import (
 	"grayime/internal/protocol"
 )
 
+type demoMessage struct {
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
+}
+
 // StartDemo 模拟服务商的 HTTP 接口。它不理解图片，不代表真实模型能力。
 func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -21,13 +26,23 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 			return
 		}
 		var body struct {
-			Stream   bool `json:"stream"`
-			Messages []struct {
-				Role    string          `json:"role"`
-				Content json.RawMessage `json:"content"`
-			} `json:"messages"`
+			Stream       bool          `json:"stream"`
+			Messages     []demoMessage `json:"messages"`
+			Input        []demoMessage `json:"input"`
+			Instructions string        `json:"instructions"`
 		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*1024*1024)).Decode(&body) != nil || len(body.Messages) != 2 {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*1024*1024)).Decode(&body) != nil {
+			http.Error(w, "invalid fixture request", 400)
+			return
+		}
+		responses := strings.HasSuffix(r.URL.Path, "/responses")
+		writeDelta := writeDemoDelta
+		if responses {
+			instructions, _ := json.Marshal(body.Instructions)
+			body.Messages = append([]demoMessage{{Role: "system", Content: instructions}}, body.Input...)
+			writeDelta = writeDemoResponseDelta
+		}
+		if len(body.Messages) != 2 {
 			http.Error(w, "invalid fixture request", 400)
 			return
 		}
@@ -86,7 +101,7 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 				return
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			writeDemoDelta(w, `{"suggestions":[`, "")
+			writeDelta(w, `{"suggestions":[`, "")
 			for i, suggestion := range suggestions {
 				encoded, _ := json.Marshal(suggestion)
 				runes := []rune(string(encoded))
@@ -94,7 +109,7 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 				if i > 0 {
 					prefix = ","
 				}
-				writeDemoDelta(w, prefix+string(runes[:len(runes)/2]), "")
+				writeDelta(w, prefix+string(runes[:len(runes)/2]), "")
 				fragmentDelay := time.NewTimer(20 * time.Millisecond)
 				select {
 				case <-r.Context().Done():
@@ -102,10 +117,12 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 					return
 				case <-fragmentDelay.C:
 				}
-				writeDemoDelta(w, string(runes[len(runes)/2:]), "")
+				writeDelta(w, string(runes[len(runes)/2:]), "")
 			}
-			writeDemoDelta(w, "]}", "stop")
-			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			writeDelta(w, "]}", "stop")
+			if !responses {
+				_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			}
 			w.(http.Flusher).Flush()
 			return
 		} else {
@@ -121,6 +138,15 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 		return nil, nil, err
 	}
 	return provider, server.Close, nil
+}
+
+func writeDemoResponseDelta(w http.ResponseWriter, content, finish string) {
+	data, _ := json.Marshal(map[string]any{"type": "response.output_text.delta", "delta": content})
+	fmt.Fprintf(w, "event: response.output_text.delta\ndata: %s\n\n", data)
+	if finish != "" {
+		fmt.Fprint(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+	}
+	w.(http.Flusher).Flush()
 }
 
 func (h *HTTP) Endpoint() string { return h.config.Endpoint }

@@ -12,7 +12,7 @@ import (
 )
 
 // SSE 增量通过管道交给 JSON 解码器；一个对象完整时立即回调，不等待整个数组。
-func streamSuggestions(body io.Reader, cancel context.CancelFunc, emit func(protocol.Suggestion) error) error {
+func streamSuggestions(body io.Reader, cancel context.CancelFunc, readFragments func(io.Reader, func(string) error) error, emit func(protocol.Suggestion) error) error {
 	reader, writer := io.Pipe()
 	decoded := make(chan error, 1)
 	go func() {
@@ -23,7 +23,7 @@ func streamSuggestions(body io.Reader, cancel context.CancelFunc, emit func(prot
 		}
 		decoded <- err
 	}()
-	err := readSSE(body, func(fragment string) error { _, err := io.WriteString(writer, fragment); return err })
+	err := readFragments(body, func(fragment string) error { _, err := io.WriteString(writer, fragment); return err })
 	_ = writer.CloseWithError(err)
 	decodeErr := <-decoded
 	if decodeErr != nil {

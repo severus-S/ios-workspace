@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -27,22 +28,24 @@ type Config struct {
 }
 
 type HTTP struct {
-	config Config
-	key    string
-	client *http.Client
+	config    Config
+	key       string
+	client    *http.Client
+	responses bool
 }
 
 func NewHTTP(config Config) (*HTTP, error) {
-	_, err := validEndpoint(config.Endpoint)
+	endpoint, err := validEndpoint(config.Endpoint)
 	if err != nil {
 		return nil, errors.New("invalid_endpoint")
 	}
+	config.Endpoint = endpoint
 	if config.Model == "" || config.TimeoutMS < 1 || config.TimeoutMS > 60000 || config.MaxOutputTokens < 1 || config.MaxOutputTokens > 4096 {
 		return nil, errors.New("invalid_model_config")
 	}
 	for field := range config.ExtraBody {
 		switch field {
-		case "model", "messages", "stream", "max_tokens", "tools", "tool_choice":
+		case "model", "messages", "input", "instructions", "stream", "max_tokens", "max_output_tokens", "tools", "tool_choice", "previous_response_id", "conversation", "background":
 			return nil, fmt.Errorf("reserved_model_field: %s", field)
 		}
 	}
@@ -54,7 +57,8 @@ func NewHTTP(config Config) (*HTTP, error) {
 			return nil, errors.New("missing_api_key_environment")
 		}
 	}
-	return &HTTP{config: config, key: key, client: &http.Client{Timeout: time.Duration(config.TimeoutMS) * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	u, _ := url.Parse(endpoint)
+	return &HTTP{config: config, key: key, responses: strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/responses"), client: &http.Client{Timeout: time.Duration(config.TimeoutMS) * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 func validEndpoint(value string) (string, error) {
@@ -94,7 +98,11 @@ func (h *HTTP) Predict(ctx context.Context, input protocol.PredictInput, scene *
 		return err
 	}
 	defer response.Body.Close()
-	return streamSuggestions(response.Body, cancel, func(suggestion protocol.Suggestion) error {
+	readFragments := readSSE
+	if h.responses {
+		readFragments = readResponsesSSE
+	}
+	return streamSuggestions(response.Body, cancel, readFragments, func(suggestion protocol.Suggestion) error {
 		if err := ValidateSuggestion(suggestion, input); err != nil {
 			return err
 		}
@@ -114,12 +122,19 @@ func (h *HTTP) Analyze(ctx context.Context, frame protocol.Frame) (protocol.Scen
 	return result, ValidateScene(result)
 }
 
-func (h *HTTP) open(ctx context.Context, messages any, stream bool) (*http.Response, error) {
+func (h *HTTP) open(ctx context.Context, messages []map[string]any, stream bool) (*http.Response, error) {
 	body := make(map[string]any)
 	for key, value := range h.config.ExtraBody {
 		body[key] = value
 	}
-	body["model"], body["messages"], body["stream"], body["max_tokens"] = h.config.Model, messages, stream, h.config.MaxOutputTokens
+	body["model"], body["stream"] = h.config.Model, stream
+	if h.responses {
+		if err := h.responseBody(body, messages); err != nil {
+			return nil, err
+		}
+	} else {
+		body["messages"], body["max_tokens"] = messages, h.config.MaxOutputTokens
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, errors.New("invalid_request_config")
@@ -146,7 +161,7 @@ func (h *HTTP) open(ctx context.Context, messages any, stream bool) (*http.Respo
 	return response, nil
 }
 
-func (h *HTTP) complete(ctx context.Context, messages any, dst any) error {
+func (h *HTTP) complete(ctx context.Context, messages []map[string]any, dst any) error {
 	response, err := h.open(ctx, messages, false)
 	if err != nil {
 		return err
@@ -156,22 +171,31 @@ func (h *HTTP) complete(ctx context.Context, messages any, dst any) error {
 	if err != nil || len(data) > 256*1024 {
 		return errors.New("invalid_provider_body")
 	}
-	var envelope struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-			FinishReason string `json:"finish_reason"`
-		} `json:"choices"`
+	var content string
+	if h.responses {
+		content, err = responseText(data)
+		if err != nil {
+			return err
+		}
+	} else {
+		var envelope struct {
+			Choices []struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+				FinishReason string `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal(data, &envelope) != nil || len(envelope.Choices) != 1 {
+			return errors.New("invalid_provider_choices")
+		}
+		choice := envelope.Choices[0]
+		if choice.FinishReason != "stop" {
+			return errors.New("incomplete_provider_output")
+		}
+		content = choice.Message.Content
 	}
-	if json.Unmarshal(data, &envelope) != nil || len(envelope.Choices) != 1 {
-		return errors.New("invalid_provider_choices")
-	}
-	choice := envelope.Choices[0]
-	if choice.FinishReason != "stop" {
-		return errors.New("incomplete_provider_output")
-	}
-	decoder := json.NewDecoder(strings.NewReader(choice.Message.Content))
+	decoder := json.NewDecoder(strings.NewReader(content))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(dst) != nil {
 		return errors.New("invalid_model_json")
