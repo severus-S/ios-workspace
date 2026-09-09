@@ -188,7 +188,7 @@ int wmain(int argc, wchar_t** argv) {
     auto controller = FindWindowExW(HWND_MESSAGE, nullptr, L"GrayIMEPredictionController", nullptr);
     Require(controller != nullptr, "prediction_controller_missing");
     PostMessageW(controller, WM_APP+4212, 0, 0); Sleep(200);
-    input.Clear(); input.Type("liushi");
+    input.Clear(); input.client.FocusOut(); input.Type("liushi");
     const auto local = input.Candidates();
     Require(input.Wait(L"流式"), "context_prediction_timeout");
     const auto predicted = input.Candidates();

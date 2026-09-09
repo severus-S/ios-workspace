@@ -65,6 +65,9 @@ void PredictionController::Freeze(DWORD id) {
 void PredictionController::BeforeKey(DWORD id, int key, bool release, bool shortcut) {
   if (release) return;
   auto found = sessions_.find(id); if (found == sessions_.end()) return;
+  // 连接可能晚于焦点通知建立；真实按键同样是当前输入会话的依据。
+  // key=0 仅用于读取状态，不能把后台会话变成活动会话。
+  if (key != 0 && active_ != id) Focus(id, true);
   auto& state = found->second;
   ApplySchema(state);
   Freeze(id);
