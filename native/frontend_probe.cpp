@@ -5,6 +5,7 @@
 #include "windows/assist_task.h"
 #include "windows/platform.h"
 #include "windows/tsf_probe.h"
+#include "windows/text_context.h"
 #include <chrono>
 #include <fstream>
 #include <future>
@@ -46,14 +47,20 @@ struct Input {
   weasel::Status status;
   weasel::UIStyle style;
   std::wstring commit;
+  std::wstring before, after;
   void Read() {
     commit.clear(); context.clear();
     weasel::ResponseParser parser(&commit, &context, &status, nullptr, &style);
     Require(client.GetResponseData(std::ref(parser)), "invalid_frontend_response");
   }
-  void Key(int key) { Require(client.ProcessKeyEvent(weasel::KeyEvent(key, 0)), "key_not_handled"); Read(); }
+  void Key(int key) { Require(client.ProcessKeyEvent(weasel::KeyEvent(key, 0)), "key_not_handled"); Read(); before+=commit; }
   void Type(const std::string& letters) { for (unsigned char c : letters) Key(c); }
-  void Clear() { client.ClearComposition(); client.FocusOut(); client.FocusIn(); }
+  void Clear() { client.ClearComposition(); client.FocusOut(); client.FocusIn(); before.clear(); after.clear(); }
+  void ProvideContext() {
+    const auto request=client.ContextRequest();if (!request) return;
+    const auto text=gray::LimitTextContext(before,after,(request&0xffff)-1);
+    Require(client.UpdateTextContext(request>>16,gray::Wide(Json{{"status","ok"},{"before",gray::UTF8(text.before)},{"after",gray::UTF8(text.after)},{"truncated",text.truncated}}.dump())),"context_ipc_failed");
+  }
   Json Candidates() {
     Json result = Json::array();
     for (size_t i = 0; i < context.cinfo.candies.size(); ++i) result.push_back({{"text",gray::UTF8(context.cinfo.candies[i].str)},{"comment",gray::UTF8(context.cinfo.comments[i].str)}});
@@ -63,6 +70,7 @@ struct Input {
     const auto deadline = GetTickCount64()+milliseconds;
     while (GetTickCount64() < deadline) {
       Sleep(20);
+      ProvideContext();
       if (!client.RefreshCandidates()) continue;
       Read();
       // 预览也会触发刷新，必须等目标词真正成为 AI 候选，不能命中原有本地词。
@@ -140,6 +148,26 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
   CaptureWindow(window,data/L"settings-local.png");
   Require(SendMessageW(field(301),BM_GETCHECK,0,0) == BST_UNCHECKED,"local_model_not_optional");
   Require(!std::filesystem::exists(data/L"wanxiang-lts-zh-hans.gram"),"model_downloaded_without_request");
+  SendMessageW(window,WM_COMMAND,MAKEWPARAM(205,BN_CLICKED),0);
+  const auto appearance_deadline=GetTickCount64()+8000;
+  while (SendMessageW(field(406),CB_GETCOUNT,0,0)<2 && GetTickCount64()<appearance_deadline) Sleep(30);
+  Require(SendMessageW(field(406),CB_GETCOUNT,0,0)>=2,"appearance_themes_missing");
+  set(401,L"7");set(402,L"17");
+  SendMessageW(field(405),BM_SETCHECK,BST_UNCHECKED,0);
+  SendMessageW(field(406),CB_SETCURSEL,0,0);SendMessageW(field(407),CB_SETCURSEL,0,0);
+  SendMessageW(window,WM_COMMAND,MAKEWPARAM(115,BN_CLICKED),reinterpret_cast<LPARAM>(field(115)));
+  std::wstring deployment_status;
+  const auto deployment_deadline=GetTickCount64()+30000;
+  while (GetTickCount64()<deployment_deadline) {
+    wchar_t status[1024]{};SendMessageW(field(117),WM_GETTEXT,1024,reinterpret_cast<LPARAM>(status));deployment_status=status;
+    if (deployment_status.find(L"已保存并应用")!=std::wstring::npos) break;
+    Sleep(40);
+  }
+  Require(deployment_status.find(L"已保存并应用")!=std::wstring::npos,"appearance_deployment_failed");
+  const auto appearance=Control({{"kind","appearance_get"}})["appearance"];
+  Require(appearance["options"]["page_size"]==7 && appearance["options"]["font_point"]==17 && appearance["options"]["horizontal"]==false,"appearance_ui_save_failed");
+  CaptureWindow(window,data/L"settings-appearance.png");
+  report["checks"].push_back({{"check","appearance_save_and_deploy"},{"appearance",appearance["options"]}});
   PostMessageW(window, WM_CLOSE, 0, 0);
   Require(WaitForSingleObject(settings.process.hProcess, 4000) == WAIT_OBJECT_0, "settings_close_failed");
   report["checks"].push_back({{"check","settings_model_list_custom_model_and_parameters"},{"options",options},{"screenshot",gray::UTF8((data/L"settings-preview.png").wstring())}});
@@ -209,6 +237,30 @@ int wmain(int argc, wchar_t** argv) {
     Require(input.context.cinfo.candies.size() > 1 && input.context.cinfo.candies[1].str == L"刘氏", "context_not_used");
     report["checks"].push_back({{"check","different_text_context"},{"predicted",input.Candidates()}});
 
+    input.Clear(); input.before=std::wstring(1500,L'前'); input.after=L"历史"+std::wstring(1500,L'后');
+    for (const auto letter : std::string("liushi")) {
+      input.Key(letter);Sleep(200);Require(!input.client.ContextRequest(),"requested_during_continuous_typing");
+    }
+    Require(input.Wait(L"刘氏"),"following_text_not_used");
+    Json diagnostics;
+    const auto diagnostics_deadline=GetTickCount64()+2000;
+    while (GetTickCount64()<diagnostics_deadline) {
+      // 首个完整候选可以早于流式终态，继续接收后再检查最终诊断。
+      if (input.client.RefreshCandidates()) input.Read();
+      std::ifstream file(data/L"prediction-status.json");
+      if (file) {auto value=Json::parse(file,nullptr,false);if (value.is_object()) diagnostics=std::move(value);}
+      if (diagnostics.is_object() && diagnostics.value("context_before_chars",0)==750 && diagnostics.value("context_after_chars",0)==250) break;
+      Sleep(20);
+    }
+    Require(diagnostics["context_before_chars"]==750 && diagnostics["context_after_chars"]==250 && diagnostics["context_truncated"]==true,"caret_context_budget_wrong");
+    const auto short_context=gray::LimitTextContext(L"短前文",L"短后文",1000);
+    Require(short_context.before==L"短前文" && short_context.after==L"短后文" && !short_context.truncated,"short_field_not_complete");
+    const auto at_end=gray::LimitTextContext(std::wstring(1500,L'前'),L"",1000);
+    Require(at_end.before.size()==1000 && at_end.after.empty(),"unused_context_budget_not_reassigned");
+    const auto unicode=gray::LimitTextContext(L"甲\U0001F431乙",L"\U0001F63A丙",4);
+    Require(gray::CharacterOffsets(unicode.before).size()+gray::CharacterOffsets(unicode.after).size()-2==4,"surrogate_pair_cut");
+    report["checks"].push_back({{"check","pause_and_field_context"},{"before_chars",750},{"after_chars",250},{"truncated",true}});
+
     input.Clear(); input.Type("liushim");
     const auto prefix_local = input.Candidates();
     Require(input.Wait(L"流式喵"), "new_word_prediction_timeout");
@@ -225,6 +277,7 @@ int wmain(int argc, wchar_t** argv) {
     report["checks"].push_back({{"check","navigation_freezes_candidates"},{"candidates",frozen}});
 
     CheckSettings(package, data, desktop_name, report);
+    input.client.StartSession();input.Read();input.client.FocusIn();
     } else {
       auto options = Control({{"kind","config_get"}})["config"]["options"];
       options["enabled"] = true; options["api_url"] = endpoint; options["model"] = "fixture-fast";

@@ -16,6 +16,7 @@ void WeaselTSF::_UninitGrayUpdates() {
 void WeaselTSF::_PollGrayUpdates() {
   if (!_gray_active || _gray_polling || !_IsComposing() || !_status.composing || _fTestKeyDownPending || _fTestKeyUpPending || _async_edit || _IsKeyboardDisabled()) return;
   _gray_polling = true;
+  if (const auto request = m_client.ContextRequest()) _RequestGrayTextContext(request);
   if (m_client.RefreshCandidates()) {
     weasel::Context context;
     weasel::Status status = _status;

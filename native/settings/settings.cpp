@@ -18,8 +18,9 @@ constexpr UINT kDispatch = WM_APP + 91;
 constexpr UINT kSettingsChanged = WM_APP + 4212;
 enum ControlID { Enable = 101, URL, Key, ClearKey, Model, Models, ModelsURL, Timeout, Tokens, Debounce, Context,
                  Effort, DisableThinking, Extra, Save, Close, Status,
-                 NavConnection = 201, NavGeneration, NavAdvanced, NavLocal,
-                 LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics };
+                 NavConnection = 201, NavGeneration, NavAdvanced, NavLocal, NavAppearance,
+                 LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics,
+                 PageSize = 401, FontPoint, LabelFontPoint, CommentFontPoint, Horizontal, Theme, DarkTheme, FontFace };
 
 constexpr COLORREF Canvas = RGB(16,21,27), Sidebar = RGB(11,15,20), Field = RGB(23,31,40);
 constexpr COLORREF Border = RGB(42,54,66), Ink = RGB(229,235,242), Muted = RGB(134,151,168), Accent = RGB(116,210,164);
@@ -31,6 +32,7 @@ class SettingsWindow {
     dispatch_->Close();
     for (auto& task : tasks_) task->Cancel();
     tasks_.clear();
+    if (appearance_deploy_) CloseHandle(appearance_deploy_);
     DeleteObject(font_); DeleteObject(heading_); DeleteObject(hint_); DeleteObject(mono_);
     DeleteObject(background_); DeleteObject(field_); DeleteObject(sidebar_);
   }
@@ -83,6 +85,7 @@ class SettingsWindow {
     Add(NavGeneration, L"BUTTON", L"生成设置", BS_OWNERDRAW | WS_TABSTOP);
     Add(NavAdvanced, L"BUTTON", L"高级参数", BS_OWNERDRAW | WS_TABSTOP);
     Add(NavLocal, L"BUTTON", L"本地增强", BS_OWNERDRAW | WS_TABSTOP);
+    Add(NavAppearance,L"BUTTON",L"候选与外观",BS_OWNERDRAW | WS_TABSTOP);
     Add(Enable, L"BUTTON", L"启用在线模型辅助", BS_AUTOCHECKBOX | WS_TABSTOP);
     Label(25, L"本地输入持续可用", true);
     Label(3, L"服务地址"); Label(31, L"基础地址，或完整的 /chat/completions、/responses", true);
@@ -108,7 +111,7 @@ class SettingsWindow {
     Add(Diagnostics,L"BUTTON",L"查看预测诊断",BS_OWNERDRAW | WS_TABSTOP);
     Label(51,L"最多一个预测请求在途；后续输入合并为最新状态。",true);
     Label(35, L"仅在所选服务支持时生效，也可在高级参数中自行调整。", true);
-    Label(36, L"语境仅包含本输入法最近上屏的文字，切换输入框后重新开始。", true);
+    Label(36, L"读取当前输入框；长文本按光标前 75%、后 25% 截取。", true);
     Label(12, L"高级请求参数"); Label(37, L"JSON", true);
     Add(Extra, L"EDIT", L"{}", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_TABSTOP);
     SendMessageW(controls_[Extra], WM_SETFONT, reinterpret_cast<WPARAM>(mono_), TRUE);
@@ -124,14 +127,21 @@ class SettingsWindow {
     Label(44,L"它根据词组搭配和句子上下文改善本地候选。",true);
     Label(45,L"基础雾凇拼音可独立使用，在线 LLM 也可以单独开启。",true);
     Label(46,L"模型来自 RIME-LMDG，采用 CC BY 4.0 许可。",true);
+    const wchar_t* appearance_labels[]={L"每页候选数量 / 1–10",L"候选字号 / pt",L"编号字号 / pt",L"注释字号 / pt",L"常规配色",L"深色模式配色"};
+    for (int i=0;i<6;++i) Label(60+i,appearance_labels[i]);
+    for (int id : {PageSize,FontPoint,LabelFontPoint,CommentFontPoint}) Add(id,L"EDIT",L"",ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP);
+    for (int id : {Theme,DarkTheme}) Add(id,L"COMBOBOX",L"",CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP);
+    Label(66,L"候选字体"); Add(FontFace,L"EDIT",L"",ES_AUTOHSCROLL | WS_TABSTOP);
+    Add(Horizontal,L"BUTTON",L"横向排列候选",BS_AUTOCHECKBOX | WS_TABSTOP);
+    Label(67,L"保存后自动重新部署，候选窗会短暂刷新。保留其他自定义选项。",true);
     Add(Save, L"BUTTON", L"保存设置", BS_OWNERDRAW | WS_TABSTOP);
     Add(Close, L"BUTTON", L"关闭", BS_OWNERDRAW | WS_TABSTOP);
     Label(Status, L"正在读取设置…", true);
-    for (int id : {Model, Effort}) {
+    for (int id : {Model, Effort, Theme, DarkTheme}) {
       SetWindowTheme(controls_[id], L"", L"");
       SendMessageW(controls_[id], CB_SETITEMHEIGHT, -1, S(24)); SendMessageW(controls_[id], CB_SETITEMHEIGHT, 0, S(30));
       COMBOBOXINFO info{sizeof(info)};
-      if (GetComboBoxInfo(controls_[id], &info)) SetWindowSubclass(info.hwndItem, ControlProc, id, reinterpret_cast<DWORD_PTR>(this));
+      if (GetComboBoxInfo(controls_[id], &info) && info.hwndItem) SetWindowSubclass(info.hwndItem, ControlProc, id, reinterpret_cast<DWORD_PTR>(this));
     }
     SendMessageW(controls_[Key], EM_SETPASSWORDCHAR, 0x25cf, 0);
     dispatch_->Bind(hwnd_, kDispatch);
@@ -141,7 +151,7 @@ class SettingsWindow {
   void Place(int id, int x, int y, int w, int h) { MoveWindow(controls_[id], S(x), S(y), S(w), S(h), TRUE); }
   void Box(int id, int x, int y, int w, int h = 40) {
     frames_[id] = {S(x), S(y), S(x+w), S(y+h)};
-    if (id == Model || id == Effort) Place(id, x+2, y+5, w-4, 220);
+    if (id == Model || id == Effort || id == Theme || id == DarkTheme) Place(id, x+2, y+5, w-4, 220);
     else if (id == Extra) Place(id, x+12, y+12, w-24, h-24);
     else Place(id, x+12, y+10, w-24, 21);
   }
@@ -151,19 +161,22 @@ class SettingsWindow {
     int width = MulDiv(client.right, 96, static_cast<int>(dpi_)) - 250;
     int height = MulDiv(client.bottom, 96, static_cast<int>(dpi_));
     const int x = 214;
-    std::set<int> visible{1,2,20,21,22,25,Save,Close,Status,NavConnection,NavGeneration,NavAdvanced,NavLocal};
-    visible.insert(page_ == 3 ? LocalEnable : Enable);
+    std::set<int> visible{1,2,20,21,22,25,Save,Close,Status,NavConnection,NavGeneration,NavAdvanced,NavLocal,NavAppearance};
+    if (page_ != 4) visible.insert(page_ == 3 ? LocalEnable : Enable);
     frames_.clear();
     if (page_ == 0) visible.insert({3,4,5,23,24,31,32,33,URL,Key,ClearKey,Model,Models});
     else if (page_ == 1) visible.insert({7,8,9,10,11,35,36,50,51,Timeout,Tokens,Debounce,Context,Effort,DisableThinking,Interval,Corrections,Diagnostics});
     else if (page_ == 2) visible.insert({6,12,13,34,37,ModelsURL,Extra});
-    else { visible.insert({40,41,42,43,44,45,46,LocalDownload}); if (download_active_) visible.insert(LocalCancel); }
+    else if (page_ == 3) { visible.insert({40,41,42,43,44,45,46,LocalDownload}); if (download_active_) visible.insert(LocalCancel); }
+    else visible.insert({60,61,62,63,64,65,66,67,PageSize,FontPoint,LabelFontPoint,CommentFontPoint,Theme,DarkTheme,FontFace,Horizontal});
     for (auto [id, control] : controls_) ShowWindow(control, visible.count(id) ? SW_SHOWNA : SW_HIDE);
-    const wchar_t* titles[] = {L"连接与模型", L"生成设置", L"高级参数", L"本地增强"};
-    const wchar_t* descriptions[] = {L"配置服务与模型，让输入更贴近当前语境。", L"调整响应节奏、文字语境与模型的思考方式。", L"为不同的服务配置独立地址和自定义请求参数。", L"为日常中文输入选择可选的离线语法模型。"};
+    const wchar_t* titles[] = {L"连接与模型", L"生成设置", L"高级参数", L"本地增强",L"候选与外观"};
+    const wchar_t* descriptions[] = {L"配置服务与模型，让输入更贴近当前语境。", L"调整响应节奏、文字语境与模型的思考方式。", L"为不同的服务配置独立地址和自定义请求参数。", L"为日常中文输入选择可选的离线语法模型。",L"调整候选数量、字号、排列方式和配色。"};
     SetWindowTextW(controls_[20], titles[page_]); SetWindowTextW(controls_[2], descriptions[page_]);
     Place(1, 25, 28, 140, 40); Place(21, 26, 73, 140, 18); Place(22, 26, height-42, 140, 20);
-    for (int i = 0; i < 4; ++i) Place(NavConnection+i, 12, 142+i*52, 156, 44);
+    for (int i = 0; i < 5; ++i) Place(NavConnection+i, 12, 142+i*52, 156, 44);
+    SetWindowTextW(controls_[Save],page_==4 ? L"保存并应用" : L"保存设置");
+    EnableWindow(controls_[Save],!appearance_deploy_ && (page_!=4 || appearance_loaded_));
     Place(20, x, 28, width, 40); Place(2, x, 77, width, 22);
     Place(Enable, x, 115, 230, 26); Place(25, x+width-200, 120, 200, 18);
     Place(LocalEnable,x,115,230,26);
@@ -182,10 +195,15 @@ class SettingsWindow {
     } else if (page_ == 2) {
       Place(6, x, 180, width, 22); Box(ModelsURL, x, 210, width); Place(34, x, 263, width, 20);
       Place(12, x, 312, width-80, 24); Place(37, x+width-42, 318, 42, 18); Box(Extra, x, 345, width, 208); Place(13, x, 568, width, 38);
-    } else {
+    } else if (page_ == 3) {
       Place(40,x,190,width,40); Place(41,x,240,width,22); Place(42,x,292,width-210,22);
       Place(LocalDownload,x+width-130,279,130,40); Place(LocalCancel,x+width-230,279,88,40);
       Place(43,x,360,width,30); Place(44,x,432,width,25); Place(45,x,468,width,35); Place(46,x,545,width,22);
+    } else {
+      int column=(width-24)/2;
+      const int fields[]={PageSize,FontPoint,LabelFontPoint,CommentFontPoint,Theme,DarkTheme};
+      for (int i=0;i<6;++i) {const int left=x+(i%2)*(column+24),top=173+(i/2)*83;Place(60+i,left,top,column,22);Box(fields[i],left,top+27,column);}
+      Place(66,x,428,width,22);Box(FontFace,x,455,width);Place(Horizontal,x,519,width,26);Place(67,x,566,width,38);
     }
     Place(Status, x, height-56, width-246, 38); Place(Close, x+width-222, height-58, 80, 38); Place(Save, x+width-130, height-58, 130, 38);
     InvalidateRect(hwnd_, nullptr, TRUE);
@@ -306,7 +324,12 @@ class SettingsWindow {
   void Command(int id, int notification) {
     if (loading_) return;
     try {
-      if (id >= NavConnection && id <= NavLocal && notification == BN_CLICKED) { page_ = id-NavConnection; Layout(); if (page_==3) Submit({{"kind","local_model_status"}},[this](gray::Json response) { if (Good(response)) ApplyLocalModel(response.value("local_model",gray::Json::object())); }); return; }
+      if (id >= NavConnection && id <= NavAppearance && notification == BN_CLICKED) {
+        page_ = id-NavConnection; Layout();
+        if (page_==3) Submit({{"kind","local_model_status"}},[this](gray::Json response) { if (Good(response)) ApplyLocalModel(response.value("local_model",gray::Json::object())); });
+        if (page_==4 && !appearance_loaded_) Submit({{"kind","appearance_get"}},[this](gray::Json response) { if (Good(response)) ApplyAppearance(response.at("appearance")); });
+        return;
+      }
       if ((id == URL || id == Key || id == ModelsURL) && notification == EN_CHANGE) ++form_version_;
       if (id == Extra && notification == EN_CHANGE) SyncThinkingFromJSON();
       if (id == Effort && notification == CBN_SELCHANGE) {
@@ -325,9 +348,56 @@ class SettingsWindow {
       }
       if (id == LocalDownload) DownloadLocalModel();
       if (id == LocalCancel && download_task_) { download_task_->Cancel(); download_task_ = nullptr; download_active_ = false; StatusText(L"已取消下载。"); ApplyLocalModel(gray::Json::object()); Layout(); }
-      if (id == Save || id == IDOK) SaveSettings();
+      if (id == Save || id == IDOK) { if (page_==4) SaveAppearance(); else SaveSettings(); }
       if (id == Close || id == IDCANCEL) DestroyWindow(hwnd_);
     } catch (const std::exception&) { StatusText(L"字段格式有误，请检查数字和高级参数 JSON。"); }
+  }
+  void ApplyAppearance(const gray::Json& view) {
+    loading_=true; appearance_view_=view;
+    const auto& options=view.at("options");
+    for (auto [id,key] : std::vector<std::pair<int,const char*>>{{PageSize,"page_size"},{FontPoint,"font_point"},{LabelFontPoint,"label_font_point"},{CommentFontPoint,"comment_font_point"}}) Text(id,std::to_string(options.at(key).get<int>()));
+    Text(FontFace,options.at("font_face"));
+    SendMessageW(controls_[Horizontal],BM_SETCHECK,options.value("horizontal",false) ? BST_CHECKED : BST_UNCHECKED,0);
+    for (auto [id,key] : std::vector<std::pair<int,const char*>>{{Theme,"color_scheme"},{DarkTheme,"color_scheme_dark"}}) {
+      SendMessageW(controls_[id],CB_RESETCONTENT,0,0);
+      int selected=0,index=0;
+      for (const auto& theme : view.at("themes")) {
+        const auto label=gray::Wide(theme.value("name","")+" / "+theme.value("id",""));
+        SendMessageW(controls_[id],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        if (theme["id"]==options[key]) selected=index;
+        ++index;
+      }
+      SendMessageW(controls_[id],CB_SETCURSEL,selected,0);
+    }
+    appearance_loaded_=true;loading_=false;Layout();
+  }
+  void SaveAppearance() {
+    if (!appearance_loaded_ || appearance_deploy_) return;
+    gray::Json options=appearance_view_.at("options");
+    for (auto [id,key] : std::vector<std::pair<int,const char*>>{{PageSize,"page_size"},{FontPoint,"font_point"},{LabelFontPoint,"label_font_point"},{CommentFontPoint,"comment_font_point"}}) options[key]=Number(id);
+    options["font_face"]=Text(FontFace);
+    options["horizontal"]=SendMessageW(controls_[Horizontal],BM_GETCHECK,0,0)==BST_CHECKED;
+    for (auto [id,key] : std::vector<std::pair<int,const char*>>{{Theme,"color_scheme"},{DarkTheme,"color_scheme_dark"}}) {
+      const auto index=SendMessageW(controls_[id],CB_GETCURSEL,0,0);
+      if (index<0 || index>=static_cast<LRESULT>(appearance_view_.at("themes").size())) throw std::runtime_error("invalid_theme");
+      options[key]=appearance_view_["themes"][index]["id"];
+    }
+    EnableWindow(controls_[Save],FALSE);StatusText(L"正在保存候选与外观…");
+    Submit({{"kind","appearance_save"},{"appearance_update",options}},[this](gray::Json response) {
+      EnableWindow(controls_[Save],TRUE);if (!Good(response)) return;
+      ApplyAppearance(response.at("appearance"));
+      const auto program=gray::ProgramDirectory()/L"GrayIMEDeployer.exe";
+      auto command=gray::QuoteArgument(program.wstring())+L" /deploy";
+      STARTUPINFOW startup{sizeof(startup)};startup.dwFlags=STARTF_USESHOWWINDOW;startup.wShowWindow=SW_HIDE;
+      PROCESS_INFORMATION process{};
+      if (!CreateProcessW(program.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,program.parent_path().c_str(),&startup,&process)) {StatusText(L"配置已保存，启动重新部署失败。请使用托盘菜单重新部署。");return;}
+      CloseHandle(process.hThread);appearance_deploy_=process.hProcess;Layout();StatusText(L"配置已保存，正在重新部署…");
+    });
+  }
+  void PollAppearanceDeployment() {
+    if (!appearance_deploy_ || WaitForSingleObject(appearance_deploy_,0)!=WAIT_OBJECT_0) return;
+    DWORD code=1;GetExitCodeProcess(appearance_deploy_,&code);CloseHandle(appearance_deploy_);appearance_deploy_=nullptr;
+    Layout();StatusText(code==0 ? L"候选与外观已保存并应用。" : L"配置已保存，重新部署失败，请检查 Rime 部署日志。");
   }
   void ApplyLocalModel(const gray::Json& value) {
     local_info_ = value;
@@ -368,7 +438,7 @@ class SettingsWindow {
       }
       return;
     }
-    const bool tab = item->CtlID >= NavConnection && item->CtlID <= NavLocal;
+    const bool tab = item->CtlID >= NavConnection && item->CtlID <= NavAppearance;
     const bool selected = tab && static_cast<int>(item->CtlID)-NavConnection == page_;
     const bool primary = item->CtlID == Save;
     const bool disabled = !!(item->itemState & ODS_DISABLED);
@@ -439,11 +509,11 @@ class SettingsWindow {
       auto found = self->frames_.find(static_cast<int>(id));
       if (found != self->frames_.end()) InvalidateRect(self->hwnd_,&found->second,FALSE);
     }
-    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable || id == Corrections)) {
+    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable || id == Corrections || id == Horizontal)) {
       PAINTSTRUCT paint{}; auto dc = BeginPaint(control,&paint); self->PaintCheck(control,dc,static_cast<int>(id)); EndPaint(control,&paint); return 0;
     }
     auto result = DefSubclassProc(control,message,wparam,lparam);
-    if (message == WM_PAINT && (id == Model || id == Effort) && control == self->controls_[static_cast<int>(id)]) {
+    if (message == WM_PAINT && (id == Model || id == Effort || id == Theme || id == DarkTheme) && control == self->controls_[static_cast<int>(id)]) {
       COMBOBOXINFO info{sizeof(info)};
       if (GetComboBoxInfo(control,&info)) {
         auto dc = GetDC(control); RECT client{}; GetClientRect(control,&client);
@@ -465,7 +535,7 @@ class SettingsWindow {
       case WM_CREATE: self->CreateControls(); return 0;
       case WM_COMMAND: self->Command(LOWORD(wparam), HIWORD(wparam)); return 0;
       case kDispatch: self->dispatch_->Drain(); return 0;
-      case WM_TIMER: self->tasks_.erase(std::remove_if(self->tasks_.begin(), self->tasks_.end(), [](auto& task) { return task->Done(); }), self->tasks_.end()); return 0;
+      case WM_TIMER: self->tasks_.erase(std::remove_if(self->tasks_.begin(), self->tasks_.end(), [](auto& task) { return task->Done(); }), self->tasks_.end()); self->PollAppearanceDeployment(); return 0;
       case WM_SIZE: self->Layout(); return 0;
       case WM_GETMINMAXINFO: { auto limits = reinterpret_cast<MINMAXINFO*>(lparam); limits->ptMinTrackSize = {self->S(840),self->S(700)}; return 0; }
       case WM_PAINT: { PAINTSTRUCT paint{}; auto dc = BeginPaint(window,&paint); self->PaintSurface(dc); EndPaint(window,&paint); return 0; }
@@ -495,6 +565,9 @@ class SettingsWindow {
   std::set<int> subtle_;
   gray::Json view_;
   gray::Json local_info_ = gray::Json::object();
+  gray::Json appearance_view_ = gray::Json::object();
+  bool appearance_loaded_ = false;
+  HANDLE appearance_deploy_ = nullptr;
   bool download_active_ = false;
   gray::AssistTask* download_task_ = nullptr;
   std::filesystem::path directory_;

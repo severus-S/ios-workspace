@@ -40,6 +40,7 @@ void PredictionController::ApplySchema(Session& state) {
 }
 void PredictionController::Cancel(Session& state) {
   ++state.generation; state.due = 0; state.pending = nullptr; state.latest = nullptr;
+  InvalidateContext(state);
   if (state.task) { state.task->Cancel(); retired_.push_back(std::move(state.task)); }
 }
 void PredictionController::Remove(DWORD id) {
@@ -55,7 +56,7 @@ void PredictionController::Focus(DWORD id, bool focused) {
   if (active_ && active_ != id) Freeze(active_);
   auto found = sessions_.find(id);
   if (found != sessions_.end()) {
-    Cancel(found->second); found->second.context.clear(); found->second.engine->ChangeFocus();
+    Cancel(found->second); found->second.engine->ChangeFocus();
   }
   active_ = focused ? id : 0;
 }
@@ -74,9 +75,7 @@ void PredictionController::BeforeKey(DWORD id, int key, bool release, bool short
   const bool editing = !shortcut && ((key >= 'a' && key <= 'z') || key == '\'' || key == 0xff08);
   if (!editing) Freeze(id);
   state.changed_input = editing;
-  if (editing) state.engine->InputChanged();
-  // 光标移动、粘贴或应用快捷键会使此前的上屏语境失效。
-  if (shortcut || (key >= 0xff50 && key <= 0xff58)) state.context.clear();
+  if (editing) { state.engine->InputChanged(); InvalidateContext(state); }
 }
 void PredictionController::AfterKey(DWORD id, bool release) {
   if (release) return;
@@ -91,15 +90,38 @@ void PredictionController::AfterKey(DWORD id, bool release) {
 }
 void PredictionController::Commit(DWORD id, const std::string& text) {
   auto found = sessions_.find(id); if (found == sessions_.end()) return;
-  auto& context = found->second.context;
-  context += Wide(text);
-  if (context.size() > static_cast<size_t>(context_chars_)) context.erase(0, context.size()-context_chars_);
-  if (!context.empty() && context[0] >= 0xdc00 && context[0] <= 0xdfff) context.erase(0, 1);
+  InvalidateContext(found->second);
+}
+void PredictionController::InvalidateContext(Session& state) {
+  state.context = {}; state.context_ready = false; state.context_requested = false;
+  state.context_deadline = 0; state.context_status = "unavailable";
+  state.context_token = (state.context_token % 65535) + 1;
+}
+DWORD PredictionController::ContextRequest(DWORD id) {
+  const auto found = sessions_.find(id); const auto now = GetTickCount64();
+  if (!enabled_ || active_ != id || found == sessions_.end() || in_flight_) return 0;
+  auto& state = found->second;
+  if (!state.due || now < state.due || now < last_start_+request_interval_ms_ || state.context_requested || state.context_ready) return 0;
+  state.context_requested = true; state.context_deadline = now+1000;
+  return (state.context_token << 16) | static_cast<DWORD>(context_chars_+1);
+}
+void PredictionController::UpdateTextContext(DWORD id, DWORD token, const Json& context) {
+  const auto found = sessions_.find(id);
+  if (active_ != id || found == sessions_.end()) return;
+  auto& state = found->second;
+  if (!state.context_requested || state.context_token != token || !state.due) return;
+  state.context_status = context.value("status", "unavailable");
+  if (state.context_status == "ok") {
+    state.context = LimitTextContext(Wide(context.value("before", "")),Wide(context.value("after", "")),context_chars_);
+    state.context.truncated = state.context.truncated || context.value("truncated",false);
+  }
+  state.context_ready = true;
 }
 void PredictionController::Start(DWORD id, Session& state) {
   state.due = 0;
   try {
-    auto request = state.engine->PredictRequest(UTF8(state.context), timeout_ms_, allow_corrections_);
+    auto request = state.engine->PredictRequest(UTF8(state.context.before), timeout_ms_, allow_corrections_);
+    request["predict"]["context_after"] = UTF8(state.context.after);
     const auto generation = ++state.generation;
     state.latest = nullptr; state.pending = nullptr;
     last_start_ = GetTickCount64(); ++requests_started_;
@@ -137,6 +159,10 @@ void PredictionController::WriteDiagnostics(Session& state, const Json& response
     report["requests_started"] = requests_started_;
     report["minimum_interval_ms"] = request_interval_ms_;
     report["online_enabled"] = enabled_;
+    report["context_status"] = state.context_status;
+    report["context_before_chars"] = CharacterOffsets(state.context.before).size()-1;
+    report["context_after_chars"] = CharacterOffsets(state.context.after).size()-1;
+    report["context_truncated"] = state.context.truncated;
     const auto temporary = directory_/L"prediction-status.json.tmp";
     { std::ofstream file(temporary); file << report.dump(2) << '\n'; if (!file.good()) return; }
     MoveFileExW(temporary.c_str(),(directory_/L"prediction-status.json").c_str(),MOVEFILE_REPLACE_EXISTING);
@@ -147,7 +173,15 @@ void PredictionController::Tick() {
   retired_.erase(std::remove_if(retired_.begin(), retired_.end(), [](auto& task) { return task->Done(); }), retired_.end());
   auto found = sessions_.find(active_);
   const auto now = GetTickCount64();
-  if (!in_flight_ && found != sessions_.end() && found->second.due && now >= found->second.due && now >= last_start_ + request_interval_ms_) Start(active_, found->second);
+  if (!in_flight_ && found != sessions_.end() && found->second.due && now >= found->second.due && now >= last_start_ + request_interval_ms_) {
+    auto& state = found->second;
+    if (context_chars_ == 0) { state.context_status = "disabled"; Start(active_,state); }
+    else if (state.context_ready && state.context_status == "ok") Start(active_,state);
+    else if (state.context_ready || (state.context_deadline && now >= state.context_deadline)) {
+      state.due = 0;
+      WriteDiagnostics(state,{{"status","skipped"},{"error","text_context_"+state.context_status}});
+    } else if (!state.context_deadline) state.context_deadline = now+1000;
+  }
 }
 void PredictionController::Reload() {
   const auto revision = ++config_request_; auto dispatch = dispatch_;
@@ -156,12 +190,12 @@ void PredictionController::Reload() {
         dispatch->Post([this, revision, response = std::move(response)] {
           if (revision != config_request_ || response.value("status", "") != "ok") return;
           const auto& options = response.at("config").at("options");
-          enabled_ = options.value("enabled", false); debounce_ms_ = options.value("debounce_ms", 120);
+          enabled_ = options.value("enabled", false); debounce_ms_ = options.value("debounce_ms", 600);
           request_interval_ms_ = options.value("request_interval_ms",1000);
           allow_corrections_ = options.value("allow_corrections",true);
           local_model_ = options.value("local_model_enabled",false) && response.value("local_model",Json::object()).value("installed",false);
-          timeout_ms_ = options.value("timeout_ms", 3000); context_chars_ = options.value("context_chars", 512);
-          for (auto& [id, state] : sessions_) { Cancel(state); state.engine->Freeze(); state.context.clear(); ApplySchema(state); }
+          timeout_ms_ = options.value("timeout_ms", 3000); context_chars_ = options.value("context_chars", 1000);
+          for (auto& [id, state] : sessions_) { Cancel(state); state.engine->Freeze(); ApplySchema(state); }
         });
       }));
 }

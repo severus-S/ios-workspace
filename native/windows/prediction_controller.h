@@ -2,6 +2,7 @@
 #include "assist_task.h"
 #include "dispatch.h"
 #include "../rime_host.h"
+#include "text_context.h"
 #include <map>
 #include <memory>
 
@@ -20,6 +21,8 @@ class PredictionController {
   void Freeze(DWORD id);
   void Commit(DWORD id, const std::string& text);
   bool Refresh(DWORD id);
+  DWORD ContextRequest(DWORD id);
+  void UpdateTextContext(DWORD id, DWORD token, const Json& context);
   void Reload();
  private:
   struct Session {
@@ -28,7 +31,11 @@ class PredictionController {
     std::unique_ptr<AssistTask> task;
     Json pending;
     Json latest;
-    std::wstring context;
+    TextContext context;
+    std::string context_status = "unavailable";
+    DWORD context_token = 0;
+    bool context_ready = false, context_requested = false;
+    ULONGLONG context_deadline = 0;
     uint64_t generation = 0;
     ULONGLONG due = 0;
     bool changed_input = false;
@@ -38,6 +45,7 @@ class PredictionController {
   void Start(DWORD id, Session& session);
   void ApplySchema(Session& session);
   void WriteDiagnostics(Session& session, const Json& response);
+  void InvalidateContext(Session& session);
   static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
   RimeApi* api_;
   HWND window_ = nullptr;
@@ -45,7 +53,7 @@ class PredictionController {
   bool enabled_ = false;
   bool local_model_ = false;
   bool allow_corrections_ = true;
-  int debounce_ms_ = 120, timeout_ms_ = 3000, context_chars_ = 512;
+  int debounce_ms_ = 600, timeout_ms_ = 3000, context_chars_ = 1000;
   int request_interval_ms_ = 1000;
   AssistTask* in_flight_ = nullptr;
   ULONGLONG last_start_ = 0;
