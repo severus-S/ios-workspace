@@ -18,4 +18,4 @@ Gray-IME 的 Windows 前端派生自 [小狼毫](https://github.com/rime/weasel)
 
 候选与外观配置的 YAML 读写采用 [go-yaml v3.0.1](https://github.com/go-yaml/yaml/tree/v3.0.1)，MIT / Apache-2.0，依赖版本固定在 `go.mod` 与 `go.sum`；本包附有其许可证。
 
-可选下载的 [万象 LTS 简体语法模型](https://github.com/amzxyz/RIME-LMDG/releases/tag/LTS) 作者为 amzxyz 等项目贡献者，采用 CC-BY-4.0。模型未经修改，默认安装包不含模型。下载地址、大小与 SHA-256 在源码 `internal/localmodel/catalog.json` 中固定。
+可选下载的 [万象 LTS 简体语法模型](https://github.com/amzxyz/RIME-LMDG/releases/tag/LTS) 作者为 amzxyz 等项目贡献者，采用 CC-BY-4.0。模型未经修改，默认安装包不含模型。`internal/localmodel/catalog.json` 记录所选 LTS 来源、文件名及初始版本信息。由于上游会更新同名附件，明确下载时从官方 GitHub 发布接口读取当前附件大小和 SHA-256，文件校验通过后将附件编号、大小、校验值及修改时间保存到个人目录的 `local-model.json`。后续离线状态按这份收据识别已验证的文件，不因内置版本较旧而失效。

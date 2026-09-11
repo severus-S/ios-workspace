@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -66,5 +67,51 @@ func TestCancelledDownloadIsRemoved(t *testing.T) {
 	cancel()
 	if <-done == nil || manager.Status().Installed {
 		t.Fatal("cancelled download became installed")
+	}
+}
+
+func TestUpdatedReleaseIsVerifiedAndRemainsInstalledOffline(t *testing.T) {
+	content := "new official model fixture"
+	hash := sha256.Sum256([]byte(content))
+	var metadataRequests, fileRequests atomic.Int32
+	var invalidDigest atomic.Bool
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/release" {
+			metadataRequests.Add(1)
+			digest := "sha256:" + hex.EncodeToString(hash[:])
+			if invalidDigest.Load() {
+				digest = ""
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "LTS", "assets": []any{map[string]any{"id": 42, "name": "test.gram", "state": "uploaded", "size": len(content), "digest": digest, "browser_download_url": server.URL + "/model"}}})
+			return
+		}
+		fileRequests.Add(1)
+		_, _ = w.Write([]byte(content))
+	}))
+	defer server.Close()
+	spec := Spec{Name: "fixture", Filename: "test.gram", URL: server.URL + "/model", Size: 1, SHA256: strings.Repeat("0", 64), ReleaseAPI: server.URL + "/release", ReleaseTag: "LTS"}
+	manager := &Manager{directory: t.TempDir(), spec: spec, client: server.Client()}
+	if manager.Status().Installed || metadataRequests.Load() != 0 {
+		t.Fatal("status requested release metadata")
+	}
+	if err := manager.Download(context.Background(), func(status Status) {
+		if status.Size != int64(len(content)) {
+			t.Errorf("progress used stale model size: %d", status.Size)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Manager{directory: manager.directory, spec: spec, client: server.Client()}
+	if status := restarted.Status(); !status.Installed || status.Size != int64(len(content)) {
+		t.Fatalf("receipt was rejected after restart: %+v", status)
+	}
+	if err := restarted.Download(context.Background(), func(Status) {}); err != nil || metadataRequests.Load() != 1 || fileRequests.Load() != 1 {
+		t.Fatal("verified file was fetched again")
+	}
+	invalidDigest.Store(true)
+	manager.directory = t.TempDir()
+	if err := manager.Download(context.Background(), func(Status) {}); err == nil || fileRequests.Load() != 1 {
+		t.Fatal("metadata without checksum allowed a download")
 	}
 }
