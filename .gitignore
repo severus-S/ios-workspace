@@ -4,6 +4,7 @@
 /release/
 /work/
 /.vs/
+__pycache__/
 
 # 个人词库、迁移原件、运行数据与本地凭据
 /private/

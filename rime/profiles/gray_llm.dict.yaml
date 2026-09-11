@@ -1,0 +1,133 @@
+# Gray-IME 整理的 AI 中文术语，使用明确读音，不设置额外置顶权重。
+---
+name: gray_llm
+version: '2026-09-11'
+sort: by_weight
+...
+大语言模型	da yu yan mo xing
+大型语言模型	da xing yu yan mo xing
+大模型	da mo xing
+基础模型	ji chu mo xing
+预训练模型	yu xun lian mo xing
+语言模型	yu yan mo xing
+多模态模型	duo mo tai mo xing
+视觉语言模型	shi jue yu yan mo xing
+推理模型	tui li mo xing
+嵌入模型	qian ru mo xing
+重排模型	chong pai mo xing
+扩散模型	kuo san mo xing
+开源模型	kai yuan mo xing
+开放权重	kai fang quan zhong
+模型权重	mo xing quan zhong
+模型参数	mo xing can shu
+模型推理	mo xing tui li
+模型训练	mo xing xun lian
+模型微调	mo xing wei tiao
+模型蒸馏	mo xing zheng liu
+知识蒸馏	zhi shi zheng liu
+模型量化	mo xing liang hua
+量化精度	liang hua jing du
+低秩适配	di zhi shi pei
+监督微调	jian du wei tiao
+指令微调	zhi ling wei tiao
+全量微调	quan liang wei tiao
+参数高效微调	can shu gao xiao wei tiao
+增量预训练	zeng liang yu xun lian
+后训练	hou xun lian
+偏好优化	pian hao you hua
+直接偏好优化	zhi jie pian hao you hua
+强化学习	qiang hua xue xi
+人类反馈	ren lei fan kui
+奖励模型	jiang li mo xing
+奖励函数	jiang li han shu
+策略模型	ce lue mo xing
+参考模型	can kao mo xing
+检索增强生成	jian suo zeng qiang sheng cheng
+检索增强	jian suo zeng qiang
+混合检索	hun he jian suo
+语义检索	yu yi jian suo
+向量检索	xiang liang jian suo
+向量数据库	xiang liang shu ju ku
+向量嵌入	xiang liang qian ru
+文本嵌入	wen ben qian ru
+文本分块	wen ben fen kuai
+分块策略	fen kuai ce lue
+知识库	zhi shi ku
+提示词	ti shi ci
+系统提示词	xi tong ti shi ci
+提示词工程	ti shi ci gong cheng
+提示词缓存	ti shi ci huan cun
+提示词注入	ti shi ci zhu ru
+上下文工程	shang xia wen gong cheng
+上下文窗口	shang xia wen chuang kou
+上下文长度	shang xia wen chang du
+上下文压缩	shang xia wen ya suo
+长上下文	chang shang xia wen
+思维链	si wei lian
+推理链	tui li lian
+推理预算	tui li yu suan
+思考强度	si kao qiang du
+结构化输出	jie gou hua shu chu
+函数调用	han shu diao yong
+工具调用	gong ju diao yong
+并行工具调用	bing xing gong ju diao yong
+智能体	zhi neng ti
+多智能体	duo zhi neng ti
+智能体工作流	zhi neng ti gong zuo liu
+模型上下文协议	mo xing shang xia wen xie yi
+分词器	fen ci qi
+词元	ci yuan
+词元预算	ci yuan yu suan
+输入词元	shu ru ci yuan
+输出词元	shu chu ci yuan
+自回归生成	zi hui gui sheng cheng
+贪心解码	tan xin jie ma
+束搜索	shu sou suo
+采样温度	cai yang wen du
+核采样	he cai yang
+重复惩罚	chong fu cheng fa
+频率惩罚	pin lv cheng fa
+流式输出	liu shi shu chu
+首字延迟	shou zi yan chi
+首词延迟	shou ci yan chi
+推理吞吐量	tui li tun tu liang
+推理加速	tui li jia su
+推测解码	tui ce jie ma
+投机解码	tou ji jie ma
+连续批处理	lian xu pi chu li
+批量推理	pi liang tui li
+键值缓存	jian zhi huan cun
+前缀缓存	qian zhui huan cun
+缓存命中	huan cun ming zhong
+缓存命中率	huan cun ming zhong lv
+注意力机制	zhu yi li ji zhi
+自注意力	zi zhu yi li
+多头注意力	duo tou zhu yi li
+分组查询注意力	fen zu cha xun zhu yi li
+旋转位置编码	xuan zhuan wei zhi bian ma
+位置编码	wei zhi bian ma
+混合专家	hun he zhuan jia
+稀疏激活	xi shu ji huo
+张量并行	zhang liang bing xing
+流水线并行	liu shui xian bing xing
+数据并行	shu ju bing xing
+梯度累积	ti du lei ji
+梯度检查点	ti du jian cha dian
+灾难性遗忘	zai nan xing yi wang
+模型幻觉	mo xing huan jue
+基准评测	ji zhun ping ce
+评测集	ping ce ji
+训练集	xun lian ji
+验证集	yan zheng ji
+测试集	ce shi ji
+合成数据	he cheng shu ju
+数据污染	shu ju wu ran
+通义千问	tong yi qian wen
+深度求索	shen du qiu suo
+智谱清言	zhi pu qing yan
+文心一言	wen xin yi yan
+讯飞星火	xun fei xing huo
+腾讯混元	teng xun hun yuan
+月之暗面	yue zhi an mian
+零一万物	ling yi wan wu
+阶跃星辰	jie yue xing chen

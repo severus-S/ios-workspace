@@ -1,0 +1,20 @@
+[
+  {
+    "id": "moegirl",
+    "repository": "https://github.com/outloudvi/mw2fcitx",
+    "version": "20260812",
+    "url": "https://github.com/outloudvi/mw2fcitx/releases/download/20260812/moegirl.dict.yaml",
+    "size": 4074895,
+    "sha256": "5836c87507415f4dcdb0fc45aecf4dd7ae82183a650cdd7930e1e663e32e3a24",
+    "license": "CC BY-NC-SA; https://github.com/outloudvi/mw2fcitx/blob/pkg-moegirl/README.md"
+  },
+  {
+    "id": "zhwiki",
+    "repository": "https://github.com/felixonmars/fcitx5-pinyin-zhwiki",
+    "version": "20260416",
+    "url": "https://github.com/felixonmars/fcitx5-pinyin-zhwiki/releases/download/0.3.0/zhwiki-20260416.dict.yaml",
+    "size": 55412785,
+    "sha256": "5c140e462f9c00a119500b7fec0d3b927f0f83920001a7ea408e26748d09ea07",
+    "license": "CC BY-SA 4.0 / GFDL; https://dumps.wikimedia.org/legal.html"
+  }
+]

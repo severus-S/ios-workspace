@@ -14,6 +14,7 @@ foreach ($name in @('install.ps1','install.cmd')) { Copy-Item -LiteralPath (Join
 $installerPath = Join-Path $packageDirectory 'install.ps1'
 [IO.File]::WriteAllText($installerPath,[IO.File]::ReadAllText($installerPath),(New-Object Text.UTF8Encoding($true)))
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/INSTALL.md') -Destination (Join-Path $packageDirectory '安装说明.md') -Force
+Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/LEXICONS.md') -Destination (Join-Path $packageDirectory '词库说明.md') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/THIRD-PARTY.md') -Destination $packageDirectory -Force
 $dataDirectory = Join-Path $packageDirectory 'data'
 New-Item -ItemType Directory -Force -Path $dataDirectory | Out-Null
