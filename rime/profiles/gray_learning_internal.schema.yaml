@@ -1,0 +1,10 @@
+# 内部学习会话，仅用于接收确认与撤销，不加入用户的方案列表。
+schema:
+  schema_id: gray_learning_internal
+  name: Gray-IME 学习记录
+  version: '0.1.2'
+engine:
+  processors:
+    - lua_processor@gray_learning_processor
+  segmentors: []
+  translators: []

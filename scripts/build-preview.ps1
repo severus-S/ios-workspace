@@ -8,7 +8,7 @@ foreach ($program in @('gray-assist','gray-fixture','gray-dict')) {
     & go build -o (Join-Path $grayRoot "build/$program.exe") "./cmd/$program"
     if ($LASTEXITCODE -ne 0) { throw "辅助程序构建失败：$program" }
 }
-foreach ($script in @('build-boost.cmd','build-native.cmd','build-frontend.cmd','build-settings.cmd','build-profile.cmd','build-frontend-probe.cmd')) {
+foreach ($script in @('build-boost.cmd','build-native.cmd','build-frontend.cmd','build-settings.cmd','build-profile.cmd','build-launcher.cmd','build-frontend-probe.cmd')) {
     & (Join-Path $PSScriptRoot $script)
     if ($LASTEXITCODE -ne 0) { throw "原生构建失败：$script" }
 }

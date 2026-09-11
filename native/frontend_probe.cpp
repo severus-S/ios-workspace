@@ -47,13 +47,17 @@ struct Input {
   weasel::Status status;
   weasel::UIStyle style;
   std::wstring commit;
+  std::wstring learning_id;
   std::wstring before, after;
   void Read() {
-    commit.clear(); context.clear();
-    weasel::ResponseParser parser(&commit, &context, &status, nullptr, &style);
+    commit.clear(); context.clear(); learning_id.clear();
+    weasel::ResponseParser parser(&commit, &context, &status, nullptr, &style, &learning_id);
     Require(client.GetResponseData(std::ref(parser)), "invalid_frontend_response");
   }
-  void Key(int key) { Require(client.ProcessKeyEvent(weasel::KeyEvent(key, 0)), "key_not_handled"); Read(); before+=commit; }
+  void Key(int key) {
+    Require(client.ProcessKeyEvent(weasel::KeyEvent(key, 0)), "key_not_handled"); Read(); before+=commit;
+    if (!commit.empty() && !learning_id.empty()) Require(client.UpdateLearning(L"commit\t"+learning_id+L"\t"+commit),"learning_commit_ack_failed");
+  }
   void Type(const std::string& letters) { for (unsigned char c : letters) Key(c); }
   void Clear() { client.ClearComposition(); client.FocusOut(); client.FocusIn(); before.clear(); after.clear(); }
   void ProvideContext() {
@@ -191,6 +195,44 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
   report["checks"].push_back({{"check","settings_model_list_custom_model_and_parameters"},{"options",options},{"screenshot",gray::UTF8((data/L"settings-preview.png").wstring())}});
   std::cout << "settings_ui OK\n" << std::flush;
 }
+
+void CheckEnhancement(Input& input, const std::filesystem::path& package,
+                      const std::filesystem::path& data, const std::wstring& desktop,
+                      const std::string& endpoint, Json& report) {
+  auto appearance = Control({{"kind","appearance_get"}})["appearance"]["options"];
+  appearance["page_size"] = 8;
+  Control({{"kind","appearance_save"},{"appearance_update",appearance}});
+  Child deployer;
+  Launch(package/L"GrayIMEDeployer.exe",L"/deploy",desktop,deployer);
+  Require(WaitForSingleObject(deployer.process.hProcess,90000)==WAIT_OBJECT_0,"enhancement_deploy_timeout");
+  DWORD deploy_result=1; GetExitCodeProcess(deployer.process.hProcess,&deploy_result);
+  Require(deploy_result==0,"enhancement_deploy_failed");
+  input.client.StartSession(); input.Read(); input.client.FocusIn();
+  auto view = Control({{"kind","config_get"}});
+  Require(view["local_model"].value("installed",false),"enhancement_model_missing");
+  auto options = view["config"]["options"];
+  options["enabled"]=true; options["api_url"]=endpoint; options["model"]="fixture-fast";
+  auto controller=FindWindowExW(HWND_MESSAGE,nullptr,L"GrayIMEPredictionController",nullptr);
+  Require(controller!=nullptr,"enhancement_controller_missing");
+  for (bool enabled : {true,false}) {
+    input.Clear(); options["local_model_enabled"]=enabled;
+    Control({{"kind","config_save"},{"config_update",{{"options",options},{"key_action","replace"},{"api_key","fixture-only-not-a-real-key"}}}});
+    PostMessageW(controller,WM_APP+4212,0,0); Sleep(300);
+    input.Type("yi");
+    Require(input.status.schema_id==(enabled ? L"gray_wanxiang" : L"rime_ice"),"enhancement_schema_not_switched");
+    report["checks"].push_back({{"check","enhancement_page_size"},{"enabled",enabled},{"count",input.context.cinfo.candies.size()},{"schema",gray::UTF8(input.status.schema_id)}});
+    Require(input.context.cinfo.candies.size()==8,"enhancement_page_size_not_applied");
+    input.Clear(); input.Type("liushim");
+    Require(input.Wait(L"流式喵"),"enhancement_online_prediction_missing");
+    Require(input.context.cinfo.candies.size()>1 && input.context.cinfo.candies[1].str==L"流式喵","enhancement_ai_order_wrong");
+    input.Key('2'); Require(input.commit==L"流式喵","enhancement_ai_commit_failed");
+    report["checks"].push_back({{"check","enhancement_online_prediction"},{"enabled",enabled},{"committed",gray::UTF8(input.commit)}});
+    Require(!input.learning_id.empty() && input.client.UpdateLearning(L"undo\t"+input.learning_id+L"\t"),"enhancement_learning_undo_failed");
+    input.Clear(); input.Type("zangsongdefulilian");
+    Require(input.context.cinfo.candies[0].str==L"葬送的芙莉莲","enhancement_lexicon_missing");
+  }
+  report["status"]="ok"; report["scope"]="enhancement";
+}
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -227,6 +269,11 @@ int wmain(int argc, wchar_t** argv) {
     Require(input.client.Echo(), "frontend_session_failed");
     const bool tsf_only = argc == 5 && std::wstring(argv[4]) == L"--tsf-only";
     const bool emoji_only = argc == 5 && std::wstring(argv[4]) == L"--emoji-only";
+    const bool enhancement_only = argc == 5 && std::wstring(argv[4]) == L"--enhancement-only";
+    if (enhancement_only) {
+      CheckEnhancement(input,package,data,desktop_name,endpoint,report);
+      code=0;
+    } else {
     if (!tsf_only) {
     input.Type("nihao");
     Require(!input.context.cinfo.candies.empty() && input.context.cinfo.candies[0].str == L"你好", "offline_local_candidate_failed");
@@ -311,6 +358,7 @@ int wmain(int argc, wchar_t** argv) {
     if (tsf_only || (argc == 5 && std::wstring(argv[4]) == L"--tsf")) {
       report["checks"].push_back(gray::CheckInstalledTSF(package, data, CaptureWindow));
       std::cout << "registered_TSF_RichEdit OK\n" << std::flush;
+    }
     }
 
     const auto pipe_path = L"\\\\.\\pipe\\" + gray::AssistPipeName();

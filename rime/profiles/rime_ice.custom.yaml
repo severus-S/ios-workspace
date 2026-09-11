@@ -5,5 +5,6 @@ patch:
     - radical_pinyin
     - gray_readings
     - gray_wanxiang
+    - gray_learning_internal
   engine/filters/@next: lua_filter@gray_prediction_filter
   gray_prediction/reading_dictionary: gray_readings

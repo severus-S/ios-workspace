@@ -78,4 +78,10 @@ function M.match(text, input, reverse, allow_correction)
   return false, false, false, "input_not_matched"
 end
 
+function M.match_code(code, input)
+  local readings = {}
+  for syllable in code:gmatch("%S+") do readings[#readings + 1] = forms(syllable) end
+  return #readings > 0 and exact(input, readings) == 1
+end
+
 return M

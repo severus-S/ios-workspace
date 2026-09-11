@@ -1,6 +1,7 @@
 -- 网络请求在辅助进程中完成；此模块只读取宿主线程设置的结果。
 local M = { filter = {} }
 local spelling = require("gray_spelling")
+local learning = require("gray_learning")
 
 local function quote(value)
   return '"' .. value:gsub('[%z\1-\31\\"]', function(char)
@@ -62,17 +63,22 @@ function M.filter.func(translation, env)
   local context = env.engine.context
   local words = predictions(context)
   local buffered, spans = {}, {}
+  local emitted = {}
   local flushed = false
   local tail_index = 0
   local function emit(candidate, native_index)
+    local identity = candidate.text .. ":" .. candidate.start .. ":" .. candidate._end
+    if emitted[identity] then return false end
+    emitted[identity] = true
     local kind = native_index == -1 and "temporary" or "native"
     spans[#spans + 1] = string.format('{"start":%d,"end":%d,"kind":"%s","native_index":%d}', candidate.start, candidate._end, kind, native_index)
     context:set_property("gray_candidate_spans", "[" .. table.concat(spans, ",") .. "]")
     yield(candidate)
+    return true
   end
   local function flush()
     -- 此时表情、繁简转换和原生去重均已完成，AI 不参与此前的候选生成。
-    local locals, used, used_words = buffered, {}, {}
+    local locals, used, used_words = learning.rank(buffered, context, env.reverse), {}, {}
     tail_index = #locals
     local native_rows = {}
     for index, candidate in ipairs(locals) do
@@ -107,7 +113,7 @@ function M.filter.func(translation, env)
         local key = chosen.text .. ":" .. chosen.start .. ":" .. chosen._end
         if not used_words[key] and not used[chosen_index] then
           if chosen_index then
-            -- ShadowCandidate 保留真实候选，Rime 仍能沿原生路径学习。
+            -- ShadowCandidate 保留原候选身份，学习由确认上屏的事件记录负责。
             chosen = ShadowCandidate(chosen, "gray_existing", chosen.text, "AI", true)
             used[chosen_index] = true
           end
@@ -129,7 +135,7 @@ function M.filter.func(translation, env)
     if not flushed and #buffered < 32 then buffered[#buffered + 1] = candidate
     else
       if not flushed then flush() end
-      emit(candidate, tail_index); tail_index = tail_index + 1
+      if emit(candidate, tail_index) then tail_index = tail_index + 1 end
     end
   end
   if not flushed then flush() end

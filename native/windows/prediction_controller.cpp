@@ -159,6 +159,21 @@ void PredictionController::WriteDiagnostics(Session& state, const Json& response
     report["requests_started"] = requests_started_;
     report["minimum_interval_ms"] = request_interval_ms_;
     report["online_enabled"] = enabled_;
+    report["local_model_enabled"] = local_model_;
+    report["server_pid"] = GetCurrentProcessId();
+    report["program_directory"] = UTF8(ProgramDirectory().wstring());
+    RIME_STRUCT(RimeStatus, status);
+    if (api_->get_status(state.rime,&status)) {
+      report["schema_id"] = status.schema_id ? status.schema_id : "";
+      report["composing"] = !!status.is_composing;
+      api_->free_status(&status);
+    }
+    RIME_STRUCT(RimeContext, context);
+    if (api_->get_context(state.rime,&context)) {
+      report["page_size"] = context.menu.page_size;
+      report["visible_candidates"] = context.menu.num_candidates;
+      api_->free_context(&context);
+    }
     report["context_status"] = state.context_status;
     report["context_before_chars"] = CharacterOffsets(state.context.before).size()-1;
     report["context_after_chars"] = CharacterOffsets(state.context.after).size()-1;

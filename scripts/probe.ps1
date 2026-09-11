@@ -7,6 +7,7 @@ New-Item -ItemType Directory -Force -Path $probeData, $probeLogs | Out-Null
 Get-ChildItem -LiteralPath (Join-Path $grayRoot 'native/testdata') -File | Copy-Item -Destination $probeData
 Copy-Item -LiteralPath (Join-Path $grayRoot 'rime/gray_predict.lua') -Destination $probeData
 Copy-Item -LiteralPath (Join-Path $grayRoot 'rime/gray_spelling.lua') -Destination $probeData
+Copy-Item -LiteralPath (Join-Path $grayRoot 'rime/gray_learning.lua') -Destination $probeData
 $probePipe = 'gray-ime-probe-' + $probeId
 $helperOut = Join-Path $probeLogs 'helper.stdout.txt'
 $helperErr = Join-Path $probeLogs 'helper.stderr.txt'

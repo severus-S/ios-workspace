@@ -1,5 +1,5 @@
 diff --git a/RimeWithWeasel/RimeWithWeasel.cpp b/RimeWithWeasel/RimeWithWeasel.cpp
-index 709cd7e..fe25e55 100644
+index 709cd7e..80b35aa 100644
 --- a/RimeWithWeasel/RimeWithWeasel.cpp
 +++ b/RimeWithWeasel/RimeWithWeasel.cpp
 @@ -1,4 +1,4 @@
@@ -17,19 +17,22 @@ index 709cd7e..fe25e55 100644
    std::string log_dir = WeaselLogPath().u8string();
    weasel_traits.log_dir = log_dir.c_str();
    rime_api->setup(&weasel_traits);
-@@ -144,9 +144,11 @@ void RimeWithWeaselHandler::Initialize() {
+@@ -144,9 +144,13 @@ void RimeWithWeaselHandler::Initialize() {
      rime_api->config_close(&config);
    }
    m_last_schema_id.clear();
++  m_learning = std::make_unique<gray::LearningJournal>(rime_api);
 +  m_prediction = std::make_unique<gray::PredictionController>(rime_api, WeaselUserDataPath());
  }
  
- void RimeWithWeaselHandler::Finalize() {
+-void RimeWithWeaselHandler::Finalize() {
++void RimeWithWeaselHandler::Finalize() {
 +  m_prediction.reset();
++  m_learning.reset();
    m_active_session = 0;
    m_disabled = true;
    m_session_status_map.clear();
-@@ -188,6 +190,7 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
+@@ -188,6 +192,7 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
    SessionStatus& session_status = new_session_status(ipc_id);
    session_status.style = m_base_style;
    session_status.session_id = session_id;
@@ -37,7 +40,7 @@ index 709cd7e..fe25e55 100644
    _ReadClientInfo(ipc_id, buffer);
  
    RIME_STRUCT(RimeStatus, status);
-@@ -215,6 +218,7 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
+@@ -215,6 +220,7 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
  }
  
  DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
@@ -45,7 +48,7 @@ index 709cd7e..fe25e55 100644
    if (m_ui)
      m_ui->Hide();
    if (m_disabled)
-@@ -269,6 +273,8 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
+@@ -269,6 +275,8 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
    if (m_disabled)
      return FALSE;
    RimeSessionId session_id = to_session_id(ipc_id);
@@ -54,7 +57,7 @@ index 709cd7e..fe25e55 100644
    Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                         expand_ibus_modifier(keyEvent.mask));
    // vim_mode when keydown only
-@@ -288,10 +294,12 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
+@@ -288,10 +296,12 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
    _Respond(ipc_id, eat);
    _UpdateUI(ipc_id);
    m_active_session = ipc_id;
@@ -67,7 +70,7 @@ index 709cd7e..fe25e55 100644
    DLOG(INFO) << "Commit composition: ipc_id = " << ipc_id;
    if (m_disabled)
      return;
-@@ -301,6 +309,7 @@ void RimeWithWeaselHandler::CommitComposition(WeaselSessionId ipc_id) {
+@@ -301,6 +311,7 @@ void RimeWithWeaselHandler::CommitComposition(WeaselSessionId ipc_id) {
  }
  
  void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
@@ -75,7 +78,7 @@ index 709cd7e..fe25e55 100644
    DLOG(INFO) << "Clear composition: ipc_id = " << ipc_id;
    if (m_disabled)
      return;
-@@ -316,6 +325,7 @@ void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
+@@ -316,6 +327,7 @@ void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
               << ", index = " << index;
    if (m_disabled)
      return;
@@ -83,7 +86,7 @@ index 709cd7e..fe25e55 100644
    rime_api->select_candidate_on_current_page(to_session_id(ipc_id), index);
  }
  
-@@ -325,6 +335,7 @@ bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
+@@ -325,6 +337,7 @@ bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
      EatLine eat) {
    DLOG(INFO) << "highlight candidate on current page, ipc_id = " << ipc_id
               << ", index = " << index;
@@ -91,7 +94,7 @@ index 709cd7e..fe25e55 100644
    bool res = rime_api->highlight_candidate_on_current_page(
        to_session_id(ipc_id), index);
    _Respond(ipc_id, eat);
-@@ -337,6 +348,7 @@ bool RimeWithWeaselHandler::ChangePage(bool backward,
+@@ -337,6 +350,7 @@ bool RimeWithWeaselHandler::ChangePage(bool backward,
                                         EatLine eat) {
    DLOG(INFO) << "change page, ipc_id = " << ipc_id
               << (backward ? "backward" : "foreward");
@@ -99,7 +102,7 @@ index 709cd7e..fe25e55 100644
    bool res = rime_api->change_page(to_session_id(ipc_id), backward);
    _Respond(ipc_id, eat);
    _UpdateUI(ipc_id);
-@@ -344,6 +356,7 @@ bool RimeWithWeaselHandler::ChangePage(bool backward,
+@@ -344,6 +358,7 @@ bool RimeWithWeaselHandler::ChangePage(bool backward,
  }
  
  void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
@@ -107,7 +110,7 @@ index 709cd7e..fe25e55 100644
    DLOG(INFO) << "Focus in: ipc_id = " << ipc_id
               << ", client_caps = " << client_caps;
    if (m_disabled)
-@@ -353,6 +366,7 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
+@@ -353,6 +368,7 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
  }
  
  void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
@@ -115,7 +118,43 @@ index 709cd7e..fe25e55 100644
    DLOG(INFO) << "Focus out: ipc_id = " << ipc_id;
    if (m_ui)
      m_ui->Hide();
-@@ -473,6 +487,7 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
+@@ -405,9 +421,10 @@ void RimeWithWeaselHandler::OnNotify(void* context_object,
+   }
+ }
+ 
+-void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
+-                                            LPWSTR buffer) {
+-  std::string app_name;
++void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
++                                            LPWSTR buffer) {
++  std::string app_name;
++  bool reversible_learning=false;
+   // parse request text
+   wbufferstream bs(buffer, WEASEL_IPC_BUFFER_LENGTH);
+   std::wstring line;
+@@ -418,7 +435,8 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
+     // file ends
+     if (line == L".")
+       break;
+-    const std::wstring kClientAppKey = L"session.client_app=";
++    const std::wstring kClientAppKey = L"session.client_app=";
++    if (line==L"session.reversible_learning=1") reversible_learning=true;
+     if (starts_with(line, kClientAppKey)) {
+       std::wstring lwr = line;
+       to_lower(lwr);
+@@ -426,8 +444,9 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
+     }
+   }
+   SessionStatus& session_status = get_session_status(ipc_id);
+-  RimeSessionId session_id = session_status.session_id;
+-  // set app specific options
++  RimeSessionId session_id = session_status.session_id;
++  // set app specific options
++  rime_api->set_property(session_id,"gray_learning_supported",reversible_learning ? "1" : "0");
+   if (!app_name.empty()) {
+     rime_api->set_property(session_id, "client_app", app_name.c_str());
+ 
+@@ -473,6 +492,7 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
  }
  
  void RimeWithWeaselHandler::StartMaintenance() {
@@ -123,7 +162,7 @@ index 709cd7e..fe25e55 100644
    m_session_status_map.clear();
    Finalize();
    _UpdateUI(0);
-@@ -510,7 +525,7 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
+@@ -510,7 +530,7 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
  }
  
  bool RimeWithWeaselHandler::_IsDeployerRunning() {
@@ -132,7 +171,7 @@ index 709cd7e..fe25e55 100644
    bool deployer_detected = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
    if (hMutex) {
      CloseHandle(hMutex);
-@@ -691,14 +706,14 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
+@@ -691,14 +711,14 @@ bool RimeWithWeaselHandler::_ShowMessage(Context& ctx, Status& status) {
      else if (m_message_value == "failure") {
        if (GetThreadUILanguage() ==
            MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
@@ -150,7 +189,7 @@ index 709cd7e..fe25e55 100644
      }
    } else if (m_message_type == "schema") {
      tips = /*L"【" + */ status.schema_name /* + L"】"*/;
-@@ -738,7 +753,22 @@ inline std::string _GetLabelText(const std::vector<Text>& labels,
+@@ -738,7 +758,26 @@ inline std::string _GetLabelText(const std::vector<Text>& labels,
    return wtou8(std::wstring(buffer));
  }
  
@@ -165,6 +204,10 @@ index 709cd7e..fe25e55 100644
 +  }
 +}
 +
++bool RimeWithWeaselHandler::UpdateLearning(const std::wstring& text) {
++  return !m_disabled && m_learning && m_learning->Apply(text);
++}
++
 +bool RimeWithWeaselHandler::RefreshCandidates(DWORD ipc_id, EatLine eat) {
 +  if (m_disabled || !m_prediction || !m_prediction->Refresh(ipc_id)) return false;
 +  return _Respond(ipc_id, eat, false);
@@ -174,7 +217,7 @@ index 709cd7e..fe25e55 100644
    std::wstring body;
    body.reserve(4096);
    std::vector<const char*> actions;
-@@ -747,7 +777,8 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
+@@ -747,10 +786,12 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
    SessionStatus& session_status = get_session_status(ipc_id);
    RimeSessionId session_id = session_status.session_id;
    RIME_STRUCT(RimeCommit, commit);
@@ -183,8 +226,13 @@ index 709cd7e..fe25e55 100644
 +    if (m_prediction && commit.text) m_prediction->Commit(ipc_id, commit.text);
      actions.push_back("commit");
      std::wstring commit_text_w = escape_string(u8tow(commit.text));
-     body.append(L"commit=").append(commit_text_w).append(L"\n");
-@@ -803,6 +834,9 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
+-    body.append(L"commit=").append(commit_text_w).append(L"\n");
++    body.append(L"commit=").append(commit_text_w).append(L"\n");
++    if (m_learning) body.append(L"learning_id=").append(m_learning->Token()).append(L"\n");
+     rime_api->free_commit(&commit);
+   }
+ 
+@@ -803,6 +844,9 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
          return std::to_wstring(utf8towcslen(u8str, len));
        };
        actions.push_back("ctx");
@@ -194,7 +242,7 @@ index 709cd7e..fe25e55 100644
        switch (session_status.style.preedit_type) {
          case UIStyle::PREVIEW: {
            if (ctx.commit_text_preview) {
-@@ -1478,6 +1512,9 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
+@@ -1478,6 +1522,9 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
  
  void RimeWithWeaselHandler::_GetContext(Context& weasel_context,
                                          RimeSessionId session_id) {
@@ -472,11 +520,45 @@ index 8d8c2f0..7517bdd 100644
          return;
  
        weasel::TextAttribute attr;
+diff --git a/WeaselIPC/ResponseParser.cpp b/WeaselIPC/ResponseParser.cpp
+index 7aaf7d2..82012c4 100644
+--- a/WeaselIPC/ResponseParser.cpp
++++ b/WeaselIPC/ResponseParser.cpp
+@@ -9,12 +9,14 @@ ResponseParser::ResponseParser(std::wstring* commit,
+                                Context* context,
+                                Status* status,
+                                Config* config,
+-                               UIStyle* style)
++                               UIStyle* style,
++                               std::wstring* learning_id)
+     : p_commit(commit),
+       p_context(context),
+       p_status(status),
+       p_config(config),
+-      p_style(style) {
++      p_style(style),
++      p_learning_id(learning_id) {
+   Deserializer::Initialize(this);
+ }
+ 
+@@ -35,7 +37,11 @@ bool ResponseParser::operator()(LPWSTR buffer, UINT length) {
+   return bs.good();
+ }
+ 
+-void ResponseParser::Feed(const std::wstring& line) {
++void ResponseParser::Feed(const std::wstring& line) {
++  if (p_learning_id && line.rfind(L"learning_id=",0)==0) {
++    *p_learning_id=line.substr(12);
++    return;
++  }
+   // ignore blank lines and comments
+   if (line.empty() || line.find_first_of(L'#') == 0)
+     return;
 diff --git a/WeaselIPC/WeaselClientImpl.cpp b/WeaselIPC/WeaselClientImpl.cpp
-index 26122ad..3c329e9 100644
+index 26122ad..48b20fc 100644
 --- a/WeaselIPC/WeaselClientImpl.cpp
 +++ b/WeaselIPC/WeaselClientImpl.cpp
-@@ -96,6 +96,20 @@ bool ClientImpl::HighlightCandidateOnCurrentPage(size_t index) {
+@@ -96,6 +96,26 @@ bool ClientImpl::HighlightCandidateOnCurrentPage(size_t index) {
    return ret != 0;
  }
  
@@ -494,35 +576,53 @@ index 26122ad..3c329e9 100644
 +  return _Active() && _SendMessage(WEASEL_IPC_REFRESH_CANDIDATES, 0, session_id) != 0;
 +}
 +
++bool ClientImpl::UpdateLearning(const std::wstring& text) {
++  if (!_Active() || text.size()>1024) return false;
++  channel << text.c_str();
++  return _SendMessage(WEASEL_IPC_UPDATE_LEARNING,0,session_id)!=0;
++}
++
  bool ClientImpl::ChangePage(bool backward) {
    if (!_Active())
      return false;
-@@ -244,6 +258,10 @@ bool Client::ChangePage(bool backward) {
+@@ -185,7 +205,8 @@ bool ClientImpl::GetResponseData(ResponseHandler const& handler) {
+ bool ClientImpl::_WriteClientInfo() {
+   channel << L"action=session\n";
+   channel << L"session.client_app=" << app_name.c_str() << L"\n";
+-  channel << L"session.client_type=" << (is_ime ? L"ime" : L"tsf") << L"\n";
++  channel << L"session.client_type=" << (is_ime ? L"ime" : L"tsf") << L"\n";
++  channel << L"session.reversible_learning=1\n";
+   channel << L".\n";
+   return true;
+ }
+@@ -244,6 +265,11 @@ bool Client::ChangePage(bool backward) {
    return m_pImpl->ChangePage(backward);
  }
  
 +bool Client::RefreshCandidates() { return m_pImpl->RefreshCandidates(); }
 +DWORD Client::ContextRequest() { return m_pImpl->ContextRequest(); }
 +bool Client::UpdateTextContext(DWORD token, const std::wstring& text) { return m_pImpl->UpdateTextContext(token,text); }
++bool Client::UpdateLearning(const std::wstring& text) { return m_pImpl->UpdateLearning(text); }
 +
  void Client::UpdateInputPosition(RECT const& rc) {
    m_pImpl->UpdateInputPosition(rc);
  }
 diff --git a/WeaselIPC/WeaselClientImpl.h b/WeaselIPC/WeaselClientImpl.h
-index 7602792..a832656 100644
+index 7602792..fbbbf9d 100644
 --- a/WeaselIPC/WeaselClientImpl.h
 +++ b/WeaselIPC/WeaselClientImpl.h
-@@ -23,6 +23,9 @@ class ClientImpl {
+@@ -23,6 +23,10 @@ class ClientImpl {
    bool SelectCandidateOnCurrentPage(size_t index);
    bool HighlightCandidateOnCurrentPage(size_t index);
    bool ChangePage(bool backward);
 +  bool RefreshCandidates();
 +  DWORD ContextRequest();
 +  bool UpdateTextContext(DWORD token, const std::wstring& text);
++  bool UpdateLearning(const std::wstring& text);
    void UpdateInputPosition(RECT const& rc);
    void FocusIn();
    void FocusOut();
-@@ -46,4 +49,4 @@ class ClientImpl {
+@@ -46,4 +50,4 @@ class ClientImpl {
    PipeChannel<PipeMessage> channel;
  };
  
@@ -530,7 +630,7 @@ index 7602792..a832656 100644
 \ No newline at end of file
 +}  // namespace weasel
 diff --git a/WeaselIPCServer/WeaselServerImpl.cpp b/WeaselIPCServer/WeaselServerImpl.cpp
-index 0c27644..f69efa2 100644
+index 0c27644..e2f7499 100644
 --- a/WeaselIPCServer/WeaselServerImpl.cpp
 +++ b/WeaselIPCServer/WeaselServerImpl.cpp
 @@ -70,6 +70,7 @@ LRESULT ServerImpl::OnCreate(UINT uMsg,
@@ -558,7 +658,7 @@ index 0c27644..f69efa2 100644
      std::lock_guard guard(g_api_mutex);
 -    HandlePipeMessage(msg, resp);
 +    std::wstring client_info;
-+    if (msg.Msg == WEASEL_IPC_START_SESSION || msg.Msg == WEASEL_IPC_UPDATE_TEXT_CONTEXT) {
++    if (msg.Msg == WEASEL_IPC_START_SESSION || msg.Msg == WEASEL_IPC_UPDATE_TEXT_CONTEXT || msg.Msg == WEASEL_IPC_UPDATE_LEARNING) {
 +      auto data = reinterpret_cast<LPWSTR>(channel->ReceiveBuffer());
 +      client_info.assign(data, wcsnlen(data, msg.Msg == WEASEL_IPC_UPDATE_TEXT_CONTEXT ? 32700 : WEASEL_IPC_BUFFER_LENGTH));
 +    }
@@ -578,7 +678,7 @@ index 0c27644..f69efa2 100644
    _Module.RemoveMessageLoop();
    return nRet;
  }
-@@ -204,13 +216,26 @@ DWORD ServerImpl::OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam) {
+@@ -204,13 +216,30 @@ DWORD ServerImpl::OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam) {
    return m_pRequestHandler->FindSession(lParam);
  }
  
@@ -589,6 +689,10 @@ index 0c27644..f69efa2 100644
 +  if (!m_pRequestHandler) return 0;
 +  m_pRequestHandler->UpdateTextContext(session_id,token,client_info_);
 +  return 1;
++}
++
++DWORD ServerImpl::OnUpdateLearning(WEASEL_IPC_COMMAND, DWORD, DWORD) {
++  return m_pRequestHandler && m_pRequestHandler->UpdateLearning(client_info_);
 +}
 +
 +DWORD ServerImpl::OnRefreshCandidates(WEASEL_IPC_COMMAND, DWORD, DWORD session_id) {
@@ -606,18 +710,19 @@ index 0c27644..f69efa2 100644
        [this](std::wstring& msg) -> bool {
          *channel << msg;
          return true;
-@@ -393,6 +418,9 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
+@@ -393,6 +422,10 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
  
    MAP_PIPE_MSG_HANDLE(pipe_msg.Msg, pipe_msg.wParam, pipe_msg.lParam)
    PIPE_MSG_HANDLE(WEASEL_IPC_ECHO, OnEcho)
 +  PIPE_MSG_HANDLE(WEASEL_IPC_REFRESH_CANDIDATES, OnRefreshCandidates)
 +  PIPE_MSG_HANDLE(WEASEL_IPC_CONTEXT_REQUEST, OnContextRequest)
 +  PIPE_MSG_HANDLE(WEASEL_IPC_UPDATE_TEXT_CONTEXT, OnUpdateTextContext)
++  PIPE_MSG_HANDLE(WEASEL_IPC_UPDATE_LEARNING, OnUpdateLearning)
    PIPE_MSG_HANDLE(WEASEL_IPC_START_SESSION, OnStartSession)
    PIPE_MSG_HANDLE(WEASEL_IPC_END_SESSION, OnEndSession)
    PIPE_MSG_HANDLE(WEASEL_IPC_PROCESS_KEY_EVENT, OnKeyEvent)
 diff --git a/WeaselIPCServer/WeaselServerImpl.h b/WeaselIPCServer/WeaselServerImpl.h
-index e826d06..60f27e1 100644
+index e826d06..9a8e780 100644
 --- a/WeaselIPCServer/WeaselServerImpl.h
 +++ b/WeaselIPCServer/WeaselServerImpl.h
 @@ -7,6 +7,7 @@
@@ -636,18 +741,19 @@ index e826d06..60f27e1 100644
    END_MSG_MAP()
  
    LRESULT OnColorChange(UINT uMsg,
-@@ -53,6 +55,10 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
+@@ -53,6 +55,11 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
                                   BOOL& bHandled);
    DWORD OnCommand(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
    DWORD OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
 +  DWORD OnRefreshCandidates(WEASEL_IPC_COMMAND, DWORD, DWORD session_id);
 +  DWORD OnContextRequest(WEASEL_IPC_COMMAND, DWORD, DWORD session_id);
 +  DWORD OnUpdateTextContext(WEASEL_IPC_COMMAND, DWORD token, DWORD session_id);
++  DWORD OnUpdateLearning(WEASEL_IPC_COMMAND, DWORD, DWORD);
 +  LRESULT OnGrayDispatch(UINT, WPARAM, LPARAM, BOOL&) { dispatch_->Drain(); return 0; }
    DWORD OnStartSession(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
    DWORD OnEndSession(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
    DWORD OnKeyEvent(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
-@@ -107,6 +113,8 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
+@@ -107,6 +114,8 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
    HMODULE m_hUser32Module;
    SecurityAttribute sa;
    BOOL m_darkMode;
@@ -1003,18 +1109,86 @@ index 7f00d63..8328bca 100644
    if ((_pThreadMgr->GetFocus(&pDocMgrFocus) != S_OK) ||
        (pDocMgrFocus == NULL)) {
      fDisabled = TRUE;
+diff --git a/WeaselTSF/Composition.cpp b/WeaselTSF/Composition.cpp
+index 533a054..3644843 100644
+--- a/WeaselTSF/Composition.cpp
++++ b/WeaselTSF/Composition.cpp
+@@ -325,10 +325,11 @@ class CInsertTextEditSession : public CEditSession {
+   CInsertTextEditSession(com_ptr<WeaselTSF> pTextService,
+                          com_ptr<ITfContext> pContext,
+                          com_ptr<ITfComposition> pComposition,
+-                         const std::wstring& text)
++                         const std::wstring& text,
++                         const std::wstring& learning_id)
+       : CEditSession(pTextService, pContext),
+         _text(text),
+-        _pComposition(pComposition) {}
++        _pComposition(pComposition), _learning_id(learning_id) {}
+ 
+   /* ITfEditSession */
+   STDMETHODIMP DoEditSession(TfEditCookie ec);
+@@ -336,6 +337,7 @@ class CInsertTextEditSession : public CEditSession {
+  private:
+   std::wstring _text;
+   com_ptr<ITfComposition> _pComposition;
++  std::wstring _learning_id;
+ };
+ 
+ STDMETHODIMP CInsertTextEditSession::DoEditSession(TfEditCookie ec) {
+@@ -352,6 +354,8 @@ STDMETHODIMP CInsertTextEditSession::DoEditSession(TfEditCookie ec) {
+                              static_cast<LONG>(_text.length()))))
+     return E_FAIL;
+ 
++  _pTextService->_TrackLearnedText(_pContext,pRange,ec,_text,_learning_id);
++
+   /* update the selection to an insertion point just past the inserted text. */
+   pRange->Collapse(ec, TF_ANCHOR_END);
+ 
+@@ -365,12 +369,13 @@ STDMETHODIMP CInsertTextEditSession::DoEditSession(TfEditCookie ec) {
+ }
+ 
+ BOOL WeaselTSF::_InsertText(com_ptr<ITfContext> pContext,
+-                            const std::wstring& text) {
++                            const std::wstring& text,
++                            const std::wstring& learning_id) {
+   CInsertTextEditSession* pEditSession;
+   HRESULT hr;
+ 
+   if ((pEditSession = new CInsertTextEditSession(this, pContext, _pComposition,
+-                                                 text)) != NULL) {
++                                                 text, learning_id)) != NULL) {
+     pContext->RequestEditSession(_tfClientId, pEditSession,
+                                  TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hr);
+     pEditSession->Release();
 diff --git a/WeaselTSF/EditSession.cpp b/WeaselTSF/EditSession.cpp
-index 1468e5b..e49237b 100644
+index 1468e5b..82b0ef8 100644
 --- a/WeaselTSF/EditSession.cpp
 +++ b/WeaselTSF/EditSession.cpp
-@@ -4,6 +4,7 @@
+@@ -4,12 +4,14 @@
  #include "ResponseParser.h"
  
  STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
 +  _async_edit = false;
    // get commit string from server
    std::wstring commit;
++  std::wstring learning_id;
    weasel::Config config;
+   auto context = std::make_shared<weasel::Context>();
+   weasel::ResponseParser parser(&commit, context.get(), &_status, &config,
+-                                &_cand->style());
++                                &_cand->style(),&learning_id);
+ 
+   bool ok = m_client.GetResponseData(std::ref(parser));
+ 
+@@ -28,7 +30,7 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
+         _StartComposition(_pEditSessionContext,
+                           _fCUASWorkaroundEnabled && !config.inline_preedit);
+       }
+-      _InsertText(_pEditSessionContext, commit);
++      _InsertText(_pEditSessionContext, commit, learning_id);
+       // Keep the candidate UI alive while the replacement composition is
+       // being created; otherwise the key-down path destroys the old window
+       // and the new one cannot be positioned until key-up.
 diff --git a/WeaselTSF/Globals.cpp b/WeaselTSF/Globals.cpp
 index c5d28b9..3b80153 100644
 --- a/WeaselTSF/Globals.cpp
@@ -1065,7 +1239,7 @@ index c5d28b9..3b80153 100644
  #ifdef WEASEL_USING_OLDER_TSF_SDK
  
 diff --git a/WeaselTSF/KeyEventSink.cpp b/WeaselTSF/KeyEventSink.cpp
-index 6a18c13..1ddf57d 100644
+index 6a18c13..58bb976 100644
 --- a/WeaselTSF/KeyEventSink.cpp
 +++ b/WeaselTSF/KeyEventSink.cpp
 @@ -63,6 +63,7 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
@@ -1076,11 +1250,33 @@ index 6a18c13..1ddf57d 100644
    if (fForeground)
      m_client.FocusIn();
    else {
+@@ -92,6 +93,7 @@ STDMETHODIMP WeaselTSF::OnTestKeyDown(ITfContext* pContext,
+     *pfEaten = TRUE;
+     return S_OK;
+   }
++  _learning_tracker.Key(pContext,wParam);
+   _ProcessKeyEvent(wParam, lParam, pfEaten);
+   _UpdateComposition(pContext);
+   if (*pfEaten)
+@@ -108,6 +110,7 @@ STDMETHODIMP WeaselTSF::OnKeyDown(ITfContext* pContext,
+     _fTestKeyDownPending = FALSE;
+     *pfEaten = TRUE;
+   } else {
++    _learning_tracker.Key(pContext,wParam);
+     _ProcessKeyEvent(wParam, lParam, pfEaten);
+     _UpdateComposition(pContext);
+   }
 diff --git a/WeaselTSF/LanguageBar.cpp b/WeaselTSF/LanguageBar.cpp
-index 41d8f0d..650479d 100644
+index 41d8f0d..699fca8 100644
 --- a/WeaselTSF/LanguageBar.cpp
 +++ b/WeaselTSF/LanguageBar.cpp
-@@ -34,15 +34,7 @@ static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
+@@ -1,4 +1,5 @@
+ #include "stdafx.h"
++#include "windows/install_directory.h"
+ #include <resource.h>
+ #include <thread>
+ #include <shellapi.h>
+@@ -34,15 +35,7 @@ static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
    }
  }
  
@@ -1096,7 +1292,7 @@ index 41d8f0d..650479d 100644
  
  static bool open(const std::wstring& path) {
    return (uintptr_t)ShellExecuteW(NULL, L"open", path.c_str(), NULL, NULL,
-@@ -287,9 +279,9 @@ void CLangBarItemButton::SetLangbarStatus(DWORD dwStatus, BOOL fSet) {
+@@ -287,9 +280,9 @@ void CLangBarItemButton::SetLangbarStatus(DWORD dwStatus, BOOL fSet) {
  }
  
  std::wstring WeaselTSF::_GetRootDir() {
@@ -1105,11 +1301,11 @@ index 41d8f0d..650479d 100644
 -  return dir;
 +  wchar_t path[32768]{};
 +  const auto length = GetModuleFileNameW(g_hInst, path, 32768);
-+  return length && length < 32768 ? fs::path(path).parent_path().wstring() : std::wstring();
++  return length && length < 32768 ? gray::InstalledDirectory(fs::path(path).parent_path()).wstring() : std::wstring();
  }
  
  void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
-@@ -297,11 +289,10 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
+@@ -297,11 +290,10 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
    switch (wID) {
      case ID_WEASELTRAY_RERUN_SERVICE:
      case ID_WEASELTRAY_INSTALLDIR:
@@ -1123,7 +1319,7 @@ index 41d8f0d..650479d 100644
                            NULL, dir.c_str(), SW_HIDE);
            });
            th.detach();
-@@ -310,11 +301,11 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
+@@ -310,11 +302,11 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
        }
        break;
      case ID_WEASELTRAY_USERCONFIG:
@@ -1177,11 +1373,35 @@ index e9a3633..8238c3e 100644
    if (g_classFactory == NULL) {
      EnterCriticalSection(&g_cs);
      if (g_classFactory == NULL)
+diff --git a/WeaselTSF/TextEditSink.cpp b/WeaselTSF/TextEditSink.cpp
+index 4ca30cc..7d908b4 100644
+--- a/WeaselTSF/TextEditSink.cpp
++++ b/WeaselTSF/TextEditSink.cpp
+@@ -48,9 +48,11 @@ STDMETHODIMP WeaselTSF::OnEndEdit(ITfContext* pContext,
+   /* text modification? */
+   if (pEditRecord->GetTextAndPropertyUpdates(TF_GTP_INCL_TEXT, NULL, 0,
+                                              &pEnumTextChanges) == S_OK) {
+-    if (pEnumTextChanges->Next(1, &pRange, NULL) == S_OK) {
+-      pRange->Release();
++    std::vector<Microsoft::WRL::ComPtr<ITfRange>> changes;
++    while (pEnumTextChanges->Next(1, &pRange, NULL) == S_OK) {
++      Microsoft::WRL::ComPtr<ITfRange> range;range.Attach(pRange);changes.push_back(std::move(range));
+     }
++    if (!changes.empty()) _learning_tracker.Observe(pContext,ecReadOnly,[this](const std::wstring& message) { return m_client.UpdateLearning(message); },changes);
+     pEnumTextChanges->Release();
+   }
+   return S_OK;
 diff --git a/WeaselTSF/ThreadMgrEventSink.cpp b/WeaselTSF/ThreadMgrEventSink.cpp
-index cc49a0f..f81ec3f 100644
+index cc49a0f..c07eb8c 100644
 --- a/WeaselTSF/ThreadMgrEventSink.cpp
 +++ b/WeaselTSF/ThreadMgrEventSink.cpp
-@@ -11,6 +11,10 @@ STDMETHODIMP WeaselTSF::OnUninitDocumentMgr(ITfDocumentMgr* pDocMgr) {
+@@ -6,11 +6,16 @@ STDMETHODIMP WeaselTSF::OnInitDocumentMgr(ITfDocumentMgr* pDocMgr) {
+ }
+ 
+ STDMETHODIMP WeaselTSF::OnUninitDocumentMgr(ITfDocumentMgr* pDocMgr) {
++  _learning_tracker.ForgetDocument(pDocMgr);
+   return S_OK;
+ }
  
  STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
                                     ITfDocumentMgr* pDocMgrPrevFocus) {
@@ -1193,7 +1413,7 @@ index cc49a0f..f81ec3f 100644
  
    com_ptr<ITfDocumentMgr> pCandidateListDocumentMgr;
 diff --git a/WeaselTSF/WeaselTSF.cpp b/WeaselTSF/WeaselTSF.cpp
-index 53290b0..1e42788 100644
+index 53290b0..20cb5f3 100644
 --- a/WeaselTSF/WeaselTSF.cpp
 +++ b/WeaselTSF/WeaselTSF.cpp
 @@ -1,4 +1,4 @@
@@ -1210,16 +1430,19 @@ index 53290b0..1e42788 100644
    DllRelease();
  }
  
-@@ -97,6 +98,8 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
+@@ -96,7 +97,10 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
+   return ActivateEx(pThreadMgr, tfClientId, 0U);
  }
  
- STDMETHODIMP WeaselTSF::Deactivate() {
+-STDMETHODIMP WeaselTSF::Deactivate() {
++STDMETHODIMP WeaselTSF::Deactivate() {
++  _learning_tracker.Clear();
 +  _UninitGrayUpdates();
 +  _gray_active = false;
    m_client.EndSession();
  
    _InitTextEditSink(com_ptr<ITfDocumentMgr>());
-@@ -161,8 +164,9 @@ STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
+@@ -161,8 +165,9 @@ STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
    if (!_InitThreadFocusSink())
      goto ExitError;
  
@@ -1231,7 +1454,7 @@ index 53290b0..1e42788 100644
    return S_OK;
  
  ExitError:
-@@ -171,8 +175,9 @@ ExitError:
+@@ -171,8 +176,9 @@ ExitError:
  }
  
  STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
@@ -1242,7 +1465,7 @@ index 53290b0..1e42788 100644
                      L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);
    _isToOpenClose = (_ToggleImeOnOpenClose == L"yes");
    if (m_client.Echo()) {
-@@ -184,7 +189,9 @@ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
+@@ -184,7 +190,9 @@ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
    }
    return S_OK;
  }
@@ -1253,7 +1476,7 @@ index 53290b0..1e42788 100644
    _AbortComposition();
    return S_OK;
  }
-@@ -234,49 +241,20 @@ void WeaselTSF::_Reconnect() {
+@@ -234,49 +242,20 @@ void WeaselTSF::_Reconnect() {
    }
  }
  
@@ -1317,10 +1540,37 @@ index 53290b0..1e42788 100644
 +  return false;
  }
 diff --git a/WeaselTSF/WeaselTSF.h b/WeaselTSF/WeaselTSF.h
-index 1fc29cd..e2342cf 100644
+index 1fc29cd..a0790f5 100644
 --- a/WeaselTSF/WeaselTSF.h
 +++ b/WeaselTSF/WeaselTSF.h
-@@ -156,6 +156,15 @@ class WeaselTSF : public ITfTextInputProcessorEx,
+@@ -2,13 +2,14 @@
+ 
+ #include "Globals.h"
+ #include <WeaselIPC.h>
+-#include <WeaselIPCData.h>
++#include <WeaselIPCData.h>
++#include "windows/learning_tracker.h"
+ 
+ class CCandidateList;
+ class CLangBarItemButton;
+ class CCompartmentEventSink;
+ 
+-class WeaselTSF : public ITfTextInputProcessorEx,
++class WeaselTSF : public ITfTextInputProcessorEx,
+                   public ITfThreadMgrEventSink,
+                   public ITfTextEditSink,
+                   public ITfTextLayoutSink,
+@@ -18,7 +19,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
+                   public ITfActiveLanguageProfileNotifySink,
+                   public ITfEditSession,
+                   public ITfDisplayAttributeProvider {
+- public:
++ public:
++  friend class CInsertTextEditSession;
+   WeaselTSF();
+   ~WeaselTSF();
+ 
+@@ -156,6 +158,15 @@ class WeaselTSF : public ITfTextInputProcessorEx,
                          bool* const scroll_next);
  
   private:
@@ -1336,6 +1586,19 @@ index 1fc29cd..e2342cf 100644
    /* ui callback functions private */
    void _SelectCandidateOnCurrentPage(const size_t index);
    void _HandleMouseHoverEvent(const size_t index);
+@@ -183,7 +194,11 @@ class WeaselTSF : public ITfTextInputProcessorEx,
+   void _ShowLanguageBar(BOOL show);
+   void _EnableLanguageBar(BOOL enable);
+ 
+-  BOOL _InsertText(com_ptr<ITfContext> pContext, const std::wstring& ext);
++  BOOL _InsertText(com_ptr<ITfContext> pContext, const std::wstring& ext, const std::wstring& learning_id = {});
++  void _TrackLearnedText(ITfContext* context, ITfRange* range, TfEditCookie cookie, const std::wstring& text, const std::wstring& token) {
++    _learning_tracker.Track(context,range,cookie,text,token,[this](const std::wstring& message) { return m_client.UpdateLearning(message); });
++  }
++  gray::LearningTracker _learning_tracker;
+ 
+   void _DeleteCandidateList();
+ 
 diff --git a/WeaselTSF/WeaselTSF.rc b/WeaselTSF/WeaselTSF.rc
 index 648bad1d09558829b6f53d375e5469e239cdf6c2..e82a6df2255498f597220d4a4a60605204781102 100644
 GIT binary patch
@@ -1471,6 +1734,61 @@ index 212eea1..4a8cb86 100644
        if (!InitializeCriticalSectionAndSpinCount(&g_cs, 0))
          return FALSE;
        break;
+diff --git a/WeaselUI/WeaselUI.cpp b/WeaselUI/WeaselUI.cpp
+index 53a9b92..2c4bca6 100644
+--- a/WeaselUI/WeaselUI.cpp
++++ b/WeaselUI/WeaselUI.cpp
+@@ -8,7 +8,7 @@ class weasel::UIImpl {
+  public:
+   WeaselPanel panel;
+ 
+-  UIImpl(weasel::UI& ui) : panel(ui), shown(false) {}
++  UIImpl(weasel::UI& ui) : panel(ui), shown(false), context_(ui.ctx()) {}
+   ~UIImpl() {}
+   void Refresh() {
+     if (!panel.IsWindow())
+@@ -31,14 +31,20 @@ class weasel::UIImpl {
+                                _In_ DWORD dwTime);
+   static const int AUTOHIDE_TIMER = 20121220;
+   static UINT_PTR timer;
+-  bool shown;
++  bool shown;
++  const Context& context_;
+ };
+ 
+ UINT_PTR UIImpl::timer = 0;
+ 
+-void UIImpl::Show() {
+-  if (!panel.IsWindow())
+-    return;
++void UIImpl::Show() {
++  if (!panel.IsWindow())
++    return;
++  // 没有预编辑、候选或辅助文字时，不显示孤立的中英文状态图标。
++  if (context_.empty()) {
++    Hide();
++    return;
++  }
+   panel.ShowWindow(SW_SHOWNA);
+   shown = true;
+   if (timer) {
+@@ -58,9 +64,13 @@ void UIImpl::Hide() {
+   }
+ }
+ 
+-void UIImpl::ShowWithTimeout(size_t millisec) {
+-  if (!panel.IsWindow())
+-    return;
++void UIImpl::ShowWithTimeout(size_t millisec) {
++  if (!panel.IsWindow())
++    return;
++  if (context_.empty()) {
++    Hide();
++    return;
++  }
+   DLOG(INFO) << "ShowWithTimeout: " << millisec;
+   panel.ShowWindow(SW_SHOWNA);
+   shown = true;
 diff --git a/include/PipeChannel.h b/include/PipeChannel.h
 index b747a49..cffac89 100644
 --- a/include/PipeChannel.h
@@ -1485,29 +1803,53 @@ index b747a49..cffac89 100644
  
    template <typename _TyHandler>
    bool HandleResponseData(_TyHandler const& handler) {
+diff --git a/include/ResponseParser.h b/include/ResponseParser.h
+index b1120e8..1e7a26f 100644
+--- a/include/ResponseParser.h
++++ b/include/ResponseParser.h
+@@ -16,13 +16,15 @@ struct ResponseParser {
+   Context* p_context;
+   Status* p_status;
+   Config* p_config;
+-  UIStyle* p_style;
++  UIStyle* p_style;
++  std::wstring* p_learning_id;
+ 
+   ResponseParser(std::wstring* commit,
+                  Context* context = 0,
+                  Status* status = 0,
+                  Config* config = 0,
+-                 UIStyle* style = 0);
++                 UIStyle* style = 0,
++                 std::wstring* learning_id = 0);
+ 
+   // 重載函數調用運算符, 以扮做ResponseHandler
+   bool operator()(LPWSTR buffer, UINT length);
 diff --git a/include/RimeWithWeasel.h b/include/RimeWithWeasel.h
-index ab20d8d..8a3d2b1 100644
+index ab20d8d..66f360b 100644
 --- a/include/RimeWithWeasel.h
 +++ b/include/RimeWithWeasel.h
-@@ -6,6 +6,7 @@
+@@ -6,6 +6,8 @@
  #include <mutex>
  
  #include <rime_api.h>
 +#include "windows/prediction_controller.h"
++#include "windows/learning_journal.h"
  
  struct CaseInsensitiveCompare {
    bool operator()(const std::string& str1, const std::string& str2) const {
-@@ -62,6 +63,9 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+@@ -62,6 +64,10 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
                           const std::string& opt,
                           bool val);
    virtual void UpdateColorTheme(BOOL darkMode);
 +  virtual bool RefreshCandidates(DWORD ipc_id, EatLine eat);
 +  virtual DWORD ContextRequest(DWORD ipc_id);
 +  virtual void UpdateTextContext(DWORD ipc_id, DWORD token, const std::wstring& text);
++  virtual bool UpdateLearning(const std::wstring& text);
  
    void OnUpdateUI(std::function<void()> const& cb);
  
-@@ -74,7 +78,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+@@ -74,7 +80,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
    void _LoadAppInlinePreeditSet(WeaselSessionId ipc_id,
                                  bool ignore_app_name = false);
    bool _ShowMessage(weasel::Context& ctx, weasel::Status& status);
@@ -1516,11 +1858,12 @@ index ab20d8d..8a3d2b1 100644
    void _ReadClientInfo(WeaselSessionId ipc_id, LPWSTR buffer);
    void _GetCandidateInfo(weasel::CandidateInfo& cinfo, RimeContext& ctx);
    void _GetStatus(weasel::Status& stat,
-@@ -120,4 +124,5 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+@@ -120,4 +126,6 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
    bool m_global_ascii_mode;
    int m_show_notifications_time;
    DWORD m_pid;
 +  std::unique_ptr<gray::PredictionController> m_prediction;
++  std::unique_ptr<gray::LearningJournal> m_learning;
  };
 diff --git a/include/WeaselConstants.h b/include/WeaselConstants.h
 index 09625e4..41271f5 100644
@@ -1540,7 +1883,7 @@ index 09625e4..41271f5 100644
  #define STRINGIZE(x) #x
  #define VERSION_STR(x) STRINGIZE(x)
 diff --git a/include/WeaselIPC.h b/include/WeaselIPC.h
-index 27bfd63..6709af4 100644
+index 27bfd63..67f35c9 100644
 --- a/include/WeaselIPC.h
 +++ b/include/WeaselIPC.h
 @@ -1,13 +1,14 @@
@@ -1561,37 +1904,40 @@ index 27bfd63..6709af4 100644
  
  #define WEASEL_IPC_METADATA_SIZE 1024
  #define WEASEL_IPC_BUFFER_SIZE (4 * 1024)
-@@ -32,6 +33,9 @@ enum WEASEL_IPC_COMMAND {
+@@ -32,6 +33,10 @@ enum WEASEL_IPC_COMMAND {
    WEASEL_IPC_SELECT_CANDIDATE_ON_CURRENT_PAGE,
    WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
    WEASEL_IPC_CHANGE_PAGE,
 +  WEASEL_IPC_REFRESH_CANDIDATES,
 +  WEASEL_IPC_CONTEXT_REQUEST,
 +  WEASEL_IPC_UPDATE_TEXT_CONTEXT,
++  WEASEL_IPC_UPDATE_LEARNING,
    WEASEL_IPC_LAST_COMMAND
  };
  
-@@ -85,6 +89,9 @@ struct RequestHandler {
+@@ -85,6 +90,10 @@ struct RequestHandler {
    virtual void EndMaintenance() {}
    virtual void SetOption(DWORD session_id, const std::string& opt, bool val) {}
    virtual void UpdateColorTheme(BOOL darkMode) {}
 +  virtual bool RefreshCandidates(DWORD session_id, EatLine eat) { return false; }
 +  virtual DWORD ContextRequest(DWORD session_id) { return 0; }
 +  virtual void UpdateTextContext(DWORD session_id, DWORD token, const std::wstring& text) {}
++  virtual bool UpdateLearning(const std::wstring& text) { return false; }
  };
  
  // 處理server端回應之物件
-@@ -136,6 +143,9 @@ class Client {
+@@ -136,6 +145,10 @@ class Client {
    bool HighlightCandidateOnCurrentPage(size_t index);
    // 翻页，backward = true 向前翻，false向后翻
    bool ChangePage(bool backward);
 +  bool RefreshCandidates();
 +  DWORD ContextRequest();
 +  bool UpdateTextContext(DWORD token, const std::wstring& text);
++  bool UpdateLearning(const std::wstring& text);
    // 更新输入位置
    void UpdateInputPosition(RECT const& rc);
    // 输入窗口获得焦点
-@@ -181,6 +191,7 @@ inline std::wstring GetPipeName() {
+@@ -181,6 +194,7 @@ inline std::wstring GetPipeName() {
    pipe_name += getUsername();
    pipe_name += L"\\";
    pipe_name += WEASEL_IPC_PIPE_NAME;

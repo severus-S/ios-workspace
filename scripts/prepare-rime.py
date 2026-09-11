@@ -11,6 +11,8 @@ base = yaml.load((root/'work/rime-ice/rime_ice.schema.yaml').read_text(encoding=
 # 个人词汇是独立补充表，继续使用原有的 rime_ice 用户学习库。
 base['translator']['dictionary'] = 'gray_ime'
 base['translator']['user_dict'] = 'rime_ice'
+base['schema']['dependencies'].append('gray_learning_internal')
+base['engine']['translators'] = ['lua_translator@gray_learning_translator' if item == 'script_translator' else item for item in base['engine']['translators']]
 base['engine']['translators'].insert(0,'table_translator@gray_user_phrases')
 base['gray_user_phrases'] = {'dictionary':'','user_dict':'gray_user_phrases','db_class':'stabledb','enable_completion':False,'enable_sentence':False,'initial_quality':99}
 destination.mkdir(parents=True,exist_ok=True)

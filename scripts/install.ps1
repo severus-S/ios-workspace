@@ -66,6 +66,8 @@ if ($Machine) {
             }
             New-ItemProperty -Path $uninstallKey -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null
             New-ItemProperty -Path $uninstallKey -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null
+            . (Join-Path $installSource 'helper-lifecycle.ps1')
+            Set-GrayLegacyLaunchers -InstallBase $installBase -InstallTarget $installTarget -Redirector (Join-Path $installTarget 'gray-launch-current.exe')
         }
         if ($ResultFile) { @{ok=$true; directory=$installTarget} | ConvertTo-Json | Set-Content -LiteralPath $ResultFile -Encoding utf8 }
         exit 0
