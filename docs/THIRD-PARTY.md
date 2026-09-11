@@ -10,6 +10,8 @@ Gray-IME 的 Windows 前端派生自 [小狼毫](https://github.com/rime/weasel)
 
 两份百科原件由构建脚本按固定下载地址和 SHA-256 获取。数据各自保留上游许可，不改为本项目代码的许可证；来源和修改数量随包记录在 `data/gray_lexicons.sources.json`。中文和英文 AI 术语表由 Gray-IME 自行整理，术语拼写参考现有技术名称与 [Hugging Face Transformers 文档](https://huggingface.co/docs/transformers/main/zh/llm_tutorial)。
 
+人物姓名与常用原名参考[清华大学杨植麟校友报道](https://www.tsinghua.edu.cn/info/1175/112786.htm)、[MiniMax 管理团队](https://ir.minimax.io/zh/corporate-information/management)、[刘知远个人主页](https://lzy.thunlp.org/index_cn.html)和 [Anthropic 公司页面](https://www.anthropic.com/company)等公开资料；推理术语参考 [vLLM 官方文档](https://docs.vllm.ai/en/latest/)。本项目只整理名称与输入编码，不复制人物介绍、职务或产品版本描述。
+
 微软导入器的拼音索引表依据 [nopdan/rose 的 mspy_udl/pinyin_list.go](https://github.com/nopdan/rose/blob/main/format/mspy_udl/pinyin_list.go)，GPL-3.0，保留原有 413 项顺序；解析入口参考其微软格式说明。采用的公开表已保存在源码 `internal/microsoftimport/pinyin.go`，本项目另行实现边界检查、原始元数据、批次管理和 Rime 输出。包内附 GPL-3.0 许可证。用户导出的实际词条属于个人数据，不进入源码或安装包。
 
 引擎采用 [librime 1.17.0](https://github.com/rime/librime/releases/tag/1.17.0) 官方 Windows 构建，BSD-3-Clause；其中包含 [librime-lua](https://github.com/hchunhui/librime-lua) 和语法模型支持。完整引擎来源及下载校验值见源码 `native/upstream.json`。

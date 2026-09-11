@@ -73,5 +73,78 @@ pgvector	pgvector
 ComfyUI	comfyui
 Diffusers	diffusers
 tokenizer	tokenizer
+
+# 人名、机构与工具的英文原名，可直接连续输入字母。
+Sam Altman	samaltman
+Dario Amodei	darioamodei
+Daniela Amodei	danielaamodei
+Ilya Sutskever	ilyasutskever
+Demis Hassabis	demishassabis
+Andrej Karpathy	andrejkarpathy
+Geoffrey Hinton	geoffreyhinton
+Yann LeCun	yannlecun
+Yoshua Bengio	yoshuabengio
+Andrew Ng	andrewng
+Fei-Fei Li	feifeili
+Jeff Dean	jeffdean
+Noam Shazeer	noamshazeer
+John Schulman	johnschulman
+Greg Brockman	gregbrockman
+Mira Murati	miramurati
+Zhilin Yang	zhilinyang
+Shunyu Yao	shunyuyao
+Moonshot AI	moonshotai
+StepFun	stepfun
+DeepMind	deepmind
+Google DeepMind	googledeepmind
+Hugging Face	huggingface
+Safe Superintelligence	safesuperintelligence
+Thinking Machines Lab	thinkingmachineslab
+World Labs	worldlabs
+Nous Research	nousresearch
+Cohere	cohere
+InternLM	internlm
+InternVL	internvl
+MiniCPM	minicpm
+QwQ	qwq
+QvQ	qvq
+Wan	wan
+CogVideoX	cogvideox
+HunyuanVideo	hunyuanvideo
+FLUX	flux
+DiT	dit
+MLA	mla
+MTP	mtp
+GQA	gqa
+MQA	mqa
+RoPE	rope
+YaRN	yarn
+RLVR	rlvr
+PRM	prm
+ORM	orm
+DAPO	dapo
+GSPO	gspo
+KTO	kto
+ORPO	orpo
+SimPO	simpo
+SAE	sae
+PagedAttention	pagedattention
+FlashInfer	flashinfer
+llama.cpp	llamacpp
+MLX	mlx
+OpenRouter	openrouter
+SiliconFlow	siliconflow
+Fireworks	fireworks
+Together AI	togetherai
+Groq	groq
+Cerebras	cerebras
+SWE-bench	swebench
+HumanEval	humaneval
+MMLU	mmlu
+GPQA	gpqa
+AIME	aime
+ARC-AGI	arcagi
+HLE	hle
+LiveCodeBench	livecodebench
 embeddings	embeddings
 reranker	reranker

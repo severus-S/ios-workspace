@@ -131,3 +131,147 @@ sort: by_weight
 月之暗面	yue zhi an mian
 零一万物	ling yi wan wu
 阶跃星辰	jie yue xing chen
+
+# 人物采用明确的姓名读音；常见中文译名与简称并列收录。
+杨植麟	yang zhi lin
+梁文锋	liang wen feng
+闫俊杰	yan jun jie
+姜大昕	jiang da xin
+唐杰	tang jie
+张鹏	zhang peng
+刘知远	liu zhi yuan
+黄民烈	huang min lie
+孙茂松	sun mao song
+林俊旸	lin jun yang
+周靖人	zhou jing ren
+王小川	wang xiao chuan
+李开复	li kai fu
+李飞飞	li fei fei
+吴恩达	wu en da
+陆奇	lu qi
+姚顺雨	yao shun yu
+罗福莉	luo fu li
+戴子航	dai zi hang
+何恺明	he kai ming
+陈天奇	chen tian qi
+苏剑林	su jian lin
+张佳俊	zhang jia jun
+朱军	zhu jun
+黄仁勋	huang ren xun
+萨姆奥尔特曼	sa mu ao er te man
+萨姆·奥尔特曼	sa mu ao er te man
+山姆奥特曼	shan mu ao te man
+山姆·奥特曼	shan mu ao te man
+奥尔特曼	ao er te man
+达里奥阿莫代伊	da li ao a mo dai yi
+达里奥·阿莫代伊	da li ao a mo dai yi
+阿莫代伊	a mo dai yi
+伊利亚苏茨克维	yi li ya su ci ke wei
+伊利亚·苏茨克维	yi li ya su ci ke wei
+苏茨克维	su ci ke wei
+德米斯哈萨比斯	de mi si ha sa bi si
+德米斯·哈萨比斯	de mi si ha sa bi si
+哈萨比斯	ha sa bi si
+杰弗里辛顿	jie fu li xin dun
+杰弗里·辛顿	jie fu li xin dun
+扬立昆	yang li kun
+约书亚本吉奥	yue shu ya ben ji ao
+约书亚·本吉奥	yue shu ya ben ji ao
+安德烈卡帕西	an de lie ka pa xi
+安德烈·卡帕西	an de lie ka pa xi
+卡帕西	ka pa xi
+
+# 机构、产品和模型家族，不把某个版本称为最新版本。
+智谱华章	zhi pu hua zhang
+智谱	zhi pu
+稀宇科技	xi yu ke ji
+百川智能	bai chuan zhi neng
+面壁智能	mian bi zhi neng
+生数科技	sheng shu ke ji
+硅基流动	gui ji liu dong
+无问芯穹	wu wen xin qiong
+智源研究院	zhi yuan yan jiu yuan
+上海人工智能实验室	shang hai ren gong zhi neng shi yan shi
+通义实验室	tong yi shi yan shi
+通义万相	tong yi wan xiang
+书生浦语	shu sheng pu yu
+书生万象	shu sheng wan xiang
+盘古大模型	pan gu da mo xing
+海螺视频	hai luo shi pin
+即梦	ji meng
+可灵	ke ling
+豆包	dou bao
+扣子	kou zi
+纳米搜索	na mi sou suo
+跃问	yue wen
+
+# 训练、推理、智能体与评测中的常用表达。
+缩放定律	suo fang ding lv
+规模定律	gui mo ding lv
+测试时计算	ce shi shi ji suan
+推理时计算	tui li shi ji suan
+推理时扩展	tui li shi kuo zhan
+可验证奖励	ke yan zheng jiang li
+可验证奖励强化学习	ke yan zheng jiang li qiang hua xue xi
+过程奖励模型	guo cheng jiang li mo xing
+结果奖励模型	jie guo jiang li mo xing
+组相对策略优化	zu xiang dui ce lue you hua
+群体相对策略优化	qun ti xiang dui ce lue you hua
+近端策略优化	jin duan ce lue you hua
+在线强化学习	zai xian qiang hua xue xi
+离线强化学习	li xian qiang hua xue xi
+拒绝采样	ju jue cai yang
+奖励黑客	jiang li hei ke
+奖励投机	jiang li tou ji
+思维树	si wei shu
+思维预算	si wei yu suan
+隐式推理	yin shi tui li
+潜在推理	qian zai tui li
+多头潜在注意力	duo tou qian zai zhu yi li
+多词元预测	duo ci yuan yu ce
+多令牌预测	duo ling pai yu ce
+滑动窗口注意力	hua dong chuang kou zhu yi li
+线性注意力	xian xing zhu yi li
+稀疏注意力	xi shu zhu yi li
+分块注意力	fen kuai zhu yi li
+分页注意力	fen ye zhu yi li
+专家并行	zhuan jia bing xing
+序列并行	xu lie bing xing
+上下文并行	shang xia wen bing xing
+预填充	yu tian chong
+预填充解码分离	yu tian chong jie ma fen li
+首词元延迟	shou ci yuan yan chi
+词元间延迟	ci yuan jian yan chi
+模型服务	mo xing fu wu
+模型即服务	mo xing ji fu wu
+推理引擎	tui li yin qing
+智能体编排	zhi neng ti bian pai
+智能体记忆	zhi neng ti ji yi
+智能体评测	zhi neng ti ping ce
+工具增强推理	gong ju zeng qiang tui li
+计算机使用	ji suan ji shi yong
+浏览器智能体	liu lan qi zhi neng ti
+编程智能体	bian cheng zhi neng ti
+代码智能体	dai ma zhi neng ti
+多模态理解	duo mo tai li jie
+多模态生成	duo mo tai sheng cheng
+理解生成一体化	li jie sheng cheng yi ti hua
+统一多模态模型	tong yi duo mo tai mo xing
+视觉编码器	shi jue bian ma qi
+语音语言模型	yu yin yu yan mo xing
+世界模型	shi jie mo xing
+具身智能	ju shen zhi neng
+机器遗忘	ji qi yi wang
+机械可解释性	ji xie ke jie shi xing
+机制可解释性	ji zhi ke jie shi xing
+稀疏自编码器	xi shu zi bian ma qi
+激活引导	ji huo yin dao
+模型合并	mo xing he bing
+模型对齐	mo xing dui qi
+对齐税	dui qi shui
+越狱攻击	yue yu gong ji
+数据配比	shu ju pei bi
+课程学习	ke cheng xue xi
+长链推理	chang lian tui li
+冷启动数据	leng qi dong shu ju
+数据飞轮	shu ju fei lun
