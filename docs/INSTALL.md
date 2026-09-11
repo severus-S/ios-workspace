@@ -1,12 +1,12 @@
 # Gray-IME 试用版
 
-支持 Windows 10/11 x64，包含 64 位与 32 位应用使用的 TSF 组件。
+当前在 Windows 11 x64 上验证，包含 64 位与 32 位应用使用的 TSF 组件；Windows 10 兼容性仍需扩大验证。
 
-双击 `install.cmd`，在 Windows 权限提示中允许注册输入法。安装完成后，用 `Win+空格` 选择 Gray-IME。程序目录位于 `C:\Program Files\Gray-IME\0.1.4`，默认输入法保持不变。程序未签名，这是本地试用构建。
+双击 `install.cmd`，在 Windows 权限提示中允许注册输入法。安装完成后，用 `Win+空格` 选择 Gray-IME。程序目录位于 `C:\Program Files\Gray-IME\0.1.5`，默认输入法保持不变。程序未签名，这是本地试用构建。
 
 升级成功后会将同一安装目录下、占用当前用户管道的旧版辅助进程切换为新版本，避免新设置页连到旧后台。设置窗口仍可保留；此前加载失败的页面重新进入后会重试读取。
 
-0.1.2 同时处理旧 DLL 从原安装目录重新启动旧服务的问题。旧版本的服务、设置及部署入口改为转发到当前注册的安装目录，原程序保存在各自目录的 `*.legacy.exe` 中；用户词库和配置不移动。已打开应用中的旧 DLL 可继续使用，新增的删改学习回退及客户端显示修复在重新打开应用后生效。
+旧版本的服务、设置及部署入口转发到当前注册的安装目录，原程序保存在各自目录的 `*.legacy.exe` 中。0.1.5 同时修复从 MSIX 程序启动时继承用户目录虚拟化的问题，安装和运行会使用正常桌面的个人目录。退出与部署参数支持引号和尾随空白，设置页显示实际包版本。已打开应用中的旧 DLL 可继续使用，新客户端功能在重新打开应用后生效。
 
 基础输入使用雾凇全拼。空格选择第一项，数字键选择候选；箭头移动或翻页后，本次候选顺序冻结。模型建议从第二位开始更新，本地首选保留。
 
@@ -45,7 +45,7 @@ Responses 请求使用 `instructions`、`input` 和 `max_output_tokens`，设置
 在 PowerShell 中运行，替换导出文件的实际路径：
 
 ```powershell
-$grayDirectory = "$env:ProgramFiles\Gray-IME\0.1.4"
+$grayDirectory = "$env:ProgramFiles\Gray-IME\0.1.5"
 & "$grayDirectory\gray-dict.exe" import 'C:\导出\ChsPinyinUDL.dat' 'C:\导出\UserDefinedPhrase.dat' 'C:\导出\custom_dictionary.txt'
 Start-Process -FilePath "$grayDirectory\GrayIMEDeployer.exe" -ArgumentList '/deploy' -WindowStyle Hidden -Wait
 & "$grayDirectory\gray-dict.exe" list

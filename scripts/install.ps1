@@ -1,4 +1,4 @@
-param([switch]$Machine, [switch]$Uninstall, [string]$ResultFile)
+param([switch]$Machine, [switch]$Uninstall, [string]$ResultFile, [switch]$Desktop)
 $ErrorActionPreference = 'Stop'
 $installSource = $PSScriptRoot
 $installManifest = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $installSource 'manifest.json') | ConvertFrom-Json
@@ -80,6 +80,15 @@ if ($Machine) {
 
 if ($isAdministrator) { throw '请以当前用户身份运行 install.cmd，程序会在注册阶段单独请求管理员权限。' }
 Assert-Package $installSource
+# 整个用户阶段由桌面启动，防止安装工具的 MSIX 虚拟目录与实际输入环境分离。
+if (-not $Desktop) {
+    $desktopArguments = @('--wait', (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $installSource 'install.ps1'), '-Desktop')
+    if ($Uninstall) { $desktopArguments += '-Uninstall' }
+    $desktopProcess = Start-Process -FilePath (Join-Path $installSource 'gray-desktop.exe') -ArgumentList (($desktopArguments | ForEach-Object { '"' + $_ + '"' }) -join ' ') -WindowStyle Hidden -PassThru -Wait
+    if ($desktopProcess.ExitCode -ne 0) { throw "桌面安装失败，退出码：$($desktopProcess.ExitCode)" }
+    Write-Output 'Gray-IME 安装操作已完成。'
+    exit 0
+}
 $shortcutDirectory = Join-Path ([Environment]::GetFolderPath('Programs')) 'Gray-IME'
 if ($Uninstall) {
     & (Join-Path $installTarget 'gray-profile.exe') --disable

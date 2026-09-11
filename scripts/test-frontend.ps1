@@ -1,6 +1,7 @@
-param([string]$PackageDirectory = 'release/Gray-IME-0.1.4', [switch]$TSF, [switch]$SettingsOnly, [switch]$Responses, [switch]$TSFOnly, [switch]$EmojiOnly, [switch]$EnhancementOnly, [switch]$PersonalOnly, [string]$DataDirectory)
+param([string]$PackageDirectory, [switch]$TSF, [switch]$SettingsOnly, [switch]$Responses, [switch]$TSFOnly, [switch]$EmojiOnly, [switch]$EnhancementOnly, [switch]$PersonalOnly, [string]$DataDirectory)
 $ErrorActionPreference = 'Stop'
 $testRoot = Split-Path -Parent $PSScriptRoot
+if (-not $PackageDirectory) { $PackageDirectory = 'release/Gray-IME-' + (Get-Content -Raw -LiteralPath (Join-Path $testRoot 'VERSION')).Trim() }
 $testPackagePath = if ([IO.Path]::IsPathRooted($PackageDirectory)) { $PackageDirectory } else { Join-Path $testRoot $PackageDirectory }
 $testPackage = (Resolve-Path -LiteralPath $testPackagePath).Path
 $testDirectory = Join-Path $testRoot ('runtime/frontend-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))

@@ -415,10 +415,34 @@ index 587cbc7..7de1bce 100644
    if (ret == ERROR_SUCCESS) {
      WCHAR value[MAX_PATH];
 diff --git a/WeaselDeployer/WeaselDeployer.cpp b/WeaselDeployer/WeaselDeployer.cpp
-index a578014..f15ef04 100644
+index a578014..c03f363 100644
 --- a/WeaselDeployer/WeaselDeployer.cpp
 +++ b/WeaselDeployer/WeaselDeployer.cpp
-@@ -40,7 +40,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
+@@ -4,7 +4,8 @@
+ #include <WeaselUtility.h>
+ #include <fstream>
+ #include "WeaselDeployer.h"
+-#include "Configurator.h"
++#include "Configurator.h"
++#include "windows/desktop_context.h"
+ 
+ CAppModule _Module;
+ 
+@@ -13,7 +14,12 @@ static int Run(LPTSTR lpCmdLine);
+ int APIENTRY _tWinMain(HINSTANCE hInstance,
+                        HINSTANCE hPrevInstance,
+                        LPTSTR lpCmdLine,
+-                       int nCmdShow) {
++                       int nCmdShow) {
++  const auto arguments=gray::CommandArguments();
++  std::wstring option=arguments.empty()?L"":arguments.size()==1?arguments.front():lpCmdLine;
++  lpCmdLine=option.data();
++  DWORD desktopResult=0;
++  if (gray::RelaunchOnDesktop(true,desktopResult)) return desktopResult;
+   UNREFERENCED_PARAMETER(hPrevInstance);
+ 
+   LANGID langId = get_language_id();
+@@ -40,7 +46,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
    CreateDirectory(WeaselUserDataPath().c_str(), NULL);
  
    int ret = 0;
@@ -427,7 +451,7 @@ index a578014..f15ef04 100644
    if (!hMutex) {
      ret = 1;
    } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
-@@ -69,7 +69,7 @@ static int Run(LPTSTR lpCmdLine) {
+@@ -69,7 +75,7 @@ static int Run(LPTSTR lpCmdLine) {
        MessageBox(NULL, msg, L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
      } else {
        MessageBox(NULL,
@@ -794,7 +818,7 @@ index e826d06..4c7f6cf 100644
  
  }  // namespace weasel
 diff --git a/WeaselServer/WeaselServer.cpp b/WeaselServer/WeaselServer.cpp
-index b4cf8b2..7f32292 100644
+index b4cf8b2..e1db5a3 100644
 --- a/WeaselServer/WeaselServer.cpp
 +++ b/WeaselServer/WeaselServer.cpp
 @@ -1,4 +1,4 @@
@@ -803,6 +827,29 @@ index b4cf8b2..7f32292 100644
  //
  //	WTL MessageLoop 封装了消息循环. 实现了 getmessage/dispatchmessage....
  
+@@ -14,14 +14,20 @@
+ #include <ShellScalingApi.h>
+ #include <WinUser.h>
+ #include <memory>
+-#include <atlstr.h>
++#include <atlstr.h>
++#include "windows/desktop_context.h"
+ #pragma comment(lib, "Shcore.lib")
+ CAppModule _Module;
+ 
+ int WINAPI _tWinMain(HINSTANCE hInstance,
+                      HINSTANCE /*hPrevInstance*/,
+                      LPTSTR lpstrCmdLine,
+-                     int nCmdShow) {
++                     int nCmdShow) {
++  const auto arguments=gray::CommandArguments();
++  std::wstring option=arguments.empty()?L"":arguments.size()==1?arguments.front():lpstrCmdLine;
++  lpstrCmdLine=option.data();
++  DWORD desktopResult=0;
++  if (gray::RelaunchOnDesktop(!arguments.empty(),desktopResult)) return desktopResult;
+   LANGID langId = get_language_id();
+   SetThreadUILanguage(langId);
+   SetThreadLocale(langId);
 diff --git a/WeaselServer/WeaselServer.rc b/WeaselServer/WeaselServer.rc
 index 53fcadd45ddf3bd25a067c053c65aefe67d366fe..b7ae559c3270c13dde7b9f75da41e3ba0e3bd371 100644
 GIT binary patch

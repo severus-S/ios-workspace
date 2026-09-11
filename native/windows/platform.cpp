@@ -49,19 +49,6 @@ std::wstring AssistPipeName() {
   LocalFree(sid);
   return result + InstanceSuffix();
 }
-std::wstring QuoteArgument(const std::wstring& value) {
-  std::wstring result = L"\"";
-  size_t slashes = 0;
-  for (auto character : value) {
-    if (character == L'\\') { ++slashes; continue; }
-    result.append(slashes * (character == L'"' ? 2 : 1), L'\\');
-    slashes = 0;
-    if (character == L'"') result += L'\\';
-    result += character;
-  }
-  result.append(slashes * 2, L'\\');
-  return result + L'"';
-}
 void EnsureHelper(const std::filesystem::path& directory, const std::wstring& pipe) {
   const auto name = L"\\\\.\\pipe\\" + pipe;
   if (WaitNamedPipeW(name.c_str(), 1)) return;

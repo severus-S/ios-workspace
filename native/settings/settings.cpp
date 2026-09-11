@@ -9,9 +9,11 @@
 #include <memory>
 #include <set>
 #include <vector>
+#include <fstream>
 #include "../windows/assist_task.h"
 #include "../windows/dispatch.h"
 #include "../windows/platform.h"
+#include "../windows/desktop_context.h"
 #include "transfer.h"
 #include "word_task.h"
 
@@ -83,7 +85,13 @@ class SettingsWindow {
   }
   void CreateControls() {
     Add(1, L"STATIC", L"GRAY", SS_LEFT); SendMessageW(controls_[1], WM_SETFONT, reinterpret_cast<WPARAM>(heading_), TRUE);
-    Label(21, L"IME / SETTINGS", true); Label(22, L"PREVIEW 0.1", true);
+    std::wstring version=L"DEVELOPMENT";
+    std::ifstream manifest(gray::ProgramDirectory()/L"manifest.json");
+    if (manifest) {
+      const auto package=gray::Json::parse(manifest,nullptr,false);
+      if (package.is_object() && package.contains("version") && package["version"].is_string()) version=L"PREVIEW "+gray::Wide(package["version"].get<std::string>());
+    }
+    Label(21, L"IME / SETTINGS", true); Label(22, version.c_str(), true);
     Label(20, L"连接与模型"); SendMessageW(controls_[20], WM_SETFONT, reinterpret_cast<WPARAM>(heading_), TRUE);
     Label(2, L"配置服务与模型，让输入更贴近当前语境。", true);
     Add(NavConnection, L"BUTTON", L"连接与模型", BS_OWNERDRAW | WS_TABSTOP);
@@ -794,6 +802,9 @@ class SettingsWindow {
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+  const auto arguments=gray::CommandArguments();
+  DWORD desktopResult=0;
+  if (std::find(arguments.begin(),arguments.end(),L"--data-dir")==arguments.end() && gray::RelaunchOnDesktop(false,desktopResult)) return desktopResult;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES}; InitCommonControlsEx(&controls);

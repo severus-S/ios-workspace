@@ -47,10 +47,12 @@ for header in (upstream / "rime/dist/include").glob("*.h"):
 shutil.copy2(upstream / "rime/dist/lib/rime.lib", weasel / "lib64/rime.lib")
 shutil.copy2(upstream / "rime/dist/lib/rime.dll", weasel / "output/rime.dll")
 properties = (weasel / "weasel.props.template").read_text(encoding="utf-8-sig")
+version = (root / "VERSION").read_text(encoding="utf-8").strip()
+major, minor, patch_version = version.split(".")
 values = {
     "BOOST_ROOT": str(upstream / "boost_1_84_0"), "PLATFORM_TOOLSET": "v143",
-    "VERSION_MAJOR": "0", "VERSION_MINOR": "1", "VERSION_PATCH": "0",
-    "PRODUCT_VERSION": "0.1.0.0", "FILE_VERSION": "0.1.0.0",
+    "VERSION_MAJOR": major, "VERSION_MINOR": minor, "VERSION_PATCH": patch_version,
+    "PRODUCT_VERSION": version + ".0", "FILE_VERSION": version + ".0",
 }
 for key, value in values.items():
     properties = properties.replace("$"+key, value)

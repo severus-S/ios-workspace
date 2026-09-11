@@ -1,12 +1,13 @@
-param([string]$Version = '0.1.4')
+param([string]$Version)
 $ErrorActionPreference = 'Stop'
 $packageRoot = Split-Path -Parent $PSScriptRoot
+if (-not $Version) { $Version = (Get-Content -Raw -LiteralPath (Join-Path $packageRoot 'VERSION')).Trim() }
 $packageDirectory = Join-Path $packageRoot "release/Gray-IME-$Version"
 New-Item -ItemType Directory -Force -Path $packageDirectory | Out-Null
 foreach ($name in @('GrayIMEServer.exe', 'GrayIMEDeployer.exe', 'grayime.dll', 'grayimex64.dll', 'rime.dll', 'WinSparkle.dll')) {
     Copy-Item -LiteralPath (Join-Path $packageRoot "work/weasel/output/$name") -Destination $packageDirectory -Force
 }
-foreach ($name in @('gray-assist.exe', 'gray-settings.exe', 'gray-profile.exe', 'gray-dict.exe', 'gray-launch-current.exe')) {
+foreach ($name in @('gray-assist.exe', 'gray-settings.exe', 'gray-profile.exe', 'gray-dict.exe', 'gray-launch-current.exe', 'gray-desktop.exe')) {
     Copy-Item -LiteralPath (Join-Path $packageRoot "build/$name") -Destination $packageDirectory -Force
 }
 foreach ($name in @('install.ps1','install.cmd','helper-lifecycle.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $packageDirectory -Force }
@@ -18,6 +19,7 @@ $helperLifecyclePath = Join-Path $packageDirectory 'helper-lifecycle.ps1'
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/INSTALL.md') -Destination (Join-Path $packageDirectory '安装说明.md') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/LEXICONS.md') -Destination (Join-Path $packageDirectory '词库说明.md') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/THIRD-PARTY.md') -Destination $packageDirectory -Force
+Copy-Item -LiteralPath (Join-Path $packageRoot 'LICENSE') -Destination $packageDirectory -Force
 $dataDirectory = Join-Path $packageDirectory 'data'
 New-Item -ItemType Directory -Force -Path $dataDirectory | Out-Null
 $iceDirectory = Join-Path $packageRoot 'work/rime-ice'
