@@ -64,6 +64,20 @@ int wmain(int argc,wchar_t** argv){
   Require(!Contains(host,"显眼包") && host.Diagnostics().value("accepted",-1)==0,"wrong_reading_accepted");
   Report("local_reading_validation",host.Diagnostics());
 
+  host.SetInput("llm");request=host.PredictRequest("",3000,false,false);
+  host.Apply(Response(request,{"大语言模型","large language model"}));
+  Require(!Contains(host,"大语言模型") && !Contains(host,"large language model"),"disabled_association_accepted");
+  const auto semantic_first=host.Candidates()[0].text;
+  request=host.PredictRequest("",3000,false,true);
+  Require(host.Apply(Response(request,{"大语言模型","large language model"})),"semantic_response_missing");
+  Require(host.Candidates()[0].text==semantic_first && host.Candidates()[1].text=="大语言模型" && host.Candidates()[1].comment=="AI 联想" && Contains(host,"large language model"),"semantic_candidates_wrong");
+  Require(host.Select(1)=="大语言模型","semantic_commit_wrong");
+  host.SetInput("llm");request=host.PredictRequest("",3000,false,true);
+  host.InputChanged();rime_get_api()->process_key(static_cast<RimeSessionId>(std::stoull(request["predict"]["snapshot"]["session"].get<std::string>())), 'a', 0);
+  host.Apply(Response(request,{"大语言模型"}));
+  Require(!Contains(host,"大语言模型"),"stale_association_reused");
+  Report("semantic_association_toggle_selection_and_stale_guard");
+
   host.SetInput("xianyan");request=host.PredictRequest("");
   host.InputChanged();rime_get_api()->process_key(static_cast<RimeSessionId>(std::stoull(request["predict"]["snapshot"]["session"].get<std::string>())), 'b', 0);
   Require(host.Apply(Response(request,{"显眼包"})) && Contains(host,"显眼包"),"compatible_inflight_result_lost");

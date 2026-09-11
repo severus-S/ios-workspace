@@ -94,6 +94,9 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 			if raw == "jsj" {
 				suggestions = []string{"计算机"}
 			}
+			if raw == "llm" {
+				suggestions = []string{"大语言模型", "large language model"}
+			}
 			// 用错误读音验证宿主拒绝模型自报的错误拼音。
 			if raw == "xianyanp" {
 				suggestions = []string{"显眼包"}

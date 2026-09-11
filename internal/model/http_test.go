@@ -12,6 +12,42 @@ import (
 	"testing"
 )
 
+func TestSemanticAssociationPromptAndOutput(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Messages []struct {
+						Content string `json:"content"`
+					} `json:"messages"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				prompt := body.Messages[0].Content
+				if strings.Contains(prompt, "允许广泛语义联想") != enabled || strings.Contains(prompt, "严格匹配输入字母") == enabled {
+					t.Error("association prompt contradicts mode")
+				}
+				writeDemoDelta(w, "大语言模型\nlarge language model\n", "stop")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer server.Close()
+			provider, _ := NewHTTP(Config{Endpoint: server.URL, Model: "fixture", TimeoutMS: 1000, MaxOutputTokens: 256})
+			var words []string
+			err := provider.Predict(context.Background(), protocol.PredictInput{Snapshot: protocol.Snapshot{Input: "llm"}, AllowAssociations: enabled}, nil, func(event protocol.PredictionEvent) error {
+				if event.Complete {
+					words = append(words, event.Text)
+				}
+				return nil
+			})
+			if err != nil || !reflect.DeepEqual(words, []string{"大语言模型", "large language model"}) {
+				t.Fatal("semantic outputs lost", words, err)
+			}
+		})
+	}
+}
+
 func TestHTTPTextCandidatesArriveIncrementally(t *testing.T) {
 	previewSeen, firstSeen := make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

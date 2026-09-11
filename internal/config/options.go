@@ -19,6 +19,7 @@ type Options struct {
 	DebounceMS        int                        `json:"debounce_ms"`
 	RequestIntervalMS int                        `json:"request_interval_ms"`
 	AllowCorrections  bool                       `json:"allow_corrections"`
+	AllowAssociations bool                       `json:"allow_associations"`
 	ContextChars      int                        `json:"context_chars"`
 	ScreenEnabled     bool                       `json:"screen_enabled"`
 	ScreenIntervalMS  int                        `json:"screen_interval_ms"`
@@ -46,7 +47,7 @@ type ModelsQuery struct {
 }
 
 func Defaults() Options {
-	return Options{TimeoutMS: 3000, MaxOutputTokens: 512, DebounceMS: 600, RequestIntervalMS: 1000, AllowCorrections: true, ContextChars: 1000,
+	return Options{TimeoutMS: 3000, MaxOutputTokens: 512, DebounceMS: 600, RequestIntervalMS: 1000, AllowCorrections: true, AllowAssociations: true, ContextChars: 1000,
 		ScreenIntervalMS: 5000, ScreenTTLMS: 15000, ExtraBody: make(map[string]json.RawMessage)}
 }
 

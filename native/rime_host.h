@@ -28,7 +28,7 @@ class RimeHost {
   RimeHost& operator=(const RimeHost&) = delete;
   void SetInput(const std::string& input);
   std::vector<Candidate> Candidates();
-  Json PredictRequest(const std::string& context, int timeout_ms = 3000, bool allow_corrections = true);
+  Json PredictRequest(const std::string& context, int timeout_ms = 3000, bool allow_corrections = true, bool allow_associations = false);
   void InputChanged();
   bool Apply(const Json& response);
   std::string Select(size_t index);

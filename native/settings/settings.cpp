@@ -12,15 +12,17 @@
 #include "../windows/assist_task.h"
 #include "../windows/dispatch.h"
 #include "../windows/platform.h"
+#include "transfer.h"
 
 namespace {
 constexpr UINT kDispatch = WM_APP + 91;
 constexpr UINT kSettingsChanged = WM_APP + 4212;
 enum ControlID { Enable = 101, URL, Key, ClearKey, Model, Models, ModelsURL, Timeout, Tokens, Debounce, Context,
                  Effort, DisableThinking, Extra, Save, Close, Status,
-                 NavConnection = 201, NavGeneration, NavAdvanced, NavLocal, NavAppearance,
-                 LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics,
-                 PageSize = 401, FontPoint, LabelFontPoint, CommentFontPoint, Horizontal, Theme, DarkTheme, FontFace };
+                 NavConnection = 201, NavGeneration, NavAdvanced, NavLocal, NavAppearance, NavTransfer,
+                 LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics, Associations,
+                 PageSize = 401, FontPoint, LabelFontPoint, CommentFontPoint, Horizontal, Theme, DarkTheme, FontFace,
+                 ExportSettings = 501, ImportSettings, IncludeKey };
 
 constexpr COLORREF Canvas = RGB(16,21,27), Sidebar = RGB(11,15,20), Field = RGB(23,31,40);
 constexpr COLORREF Border = RGB(42,54,66), Ink = RGB(229,235,242), Muted = RGB(134,151,168), Accent = RGB(116,210,164);
@@ -86,6 +88,7 @@ class SettingsWindow {
     Add(NavAdvanced, L"BUTTON", L"高级参数", BS_OWNERDRAW | WS_TABSTOP);
     Add(NavLocal, L"BUTTON", L"本地增强", BS_OWNERDRAW | WS_TABSTOP);
     Add(NavAppearance,L"BUTTON",L"候选与外观",BS_OWNERDRAW | WS_TABSTOP);
+    Add(NavTransfer,L"BUTTON",L"导入与导出",BS_OWNERDRAW | WS_TABSTOP);
     Add(Enable, L"BUTTON", L"启用在线模型辅助", BS_AUTOCHECKBOX | WS_TABSTOP);
     Label(25, L"本地输入持续可用", true);
     Label(3, L"服务地址"); Label(31, L"基础地址，或完整的 /chat/completions、/responses", true);
@@ -108,6 +111,8 @@ class SettingsWindow {
     Add(DisableThinking, L"BUTTON", L"关闭思考", BS_AUTOCHECKBOX | WS_TABSTOP);
     Label(50,L"最小发送间隔 / ms"); Add(Interval,L"EDIT",L"",ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP);
     Add(Corrections,L"BUTTON",L"允许相邻字母纠错",BS_AUTOCHECKBOX | WS_TABSTOP);
+    Add(Associations,L"BUTTON",L"允许语义联想",BS_AUTOCHECKBOX | WS_TABSTOP);
+    Label(52,L"允许缩写展开、中英互译和上下文联想，例如 llm → 大语言模型。",true);
     Add(Diagnostics,L"BUTTON",L"查看预测诊断",BS_OWNERDRAW | WS_TABSTOP);
     Label(51,L"最多一个预测请求在途；后续输入合并为最新状态。",true);
     Label(35, L"仅在所选服务支持时生效，也可在高级参数中自行调整。", true);
@@ -134,6 +139,14 @@ class SettingsWindow {
     Label(66,L"候选字体"); Add(FontFace,L"EDIT",L"",ES_AUTOHSCROLL | WS_TABSTOP);
     Add(Horizontal,L"BUTTON",L"横向排列候选",BS_AUTOCHECKBOX | WS_TABSTOP);
     Label(67,L"保存后自动重新部署，候选窗会短暂刷新。保留其他自定义选项。",true);
+    Label(70,L"导出已保存的设置");
+    Label(71,L"包含服务地址、模型、生成参数和候选外观，可用于备份或迁移。",true);
+    Add(IncludeKey,L"BUTTON",L"本次导出包含 API 密钥",BS_AUTOCHECKBOX | WS_TABSTOP);
+    Label(72,L"默认不包含密钥。勾选后，密钥会以明文保存在导出文件中。",true);
+    Add(ExportSettings,L"BUTTON",L"导出配置…",BS_OWNERDRAW | WS_TABSTOP);
+    Label(73,L"导入配置文件");
+    Label(74,L"确认内容后替换设置并重新部署。词库和个人词频不受影响。",true);
+    Add(ImportSettings,L"BUTTON",L"导入配置…",BS_OWNERDRAW | WS_TABSTOP);
     Add(Save, L"BUTTON", L"保存设置", BS_OWNERDRAW | WS_TABSTOP);
     Add(Close, L"BUTTON", L"关闭", BS_OWNERDRAW | WS_TABSTOP);
     Label(Status, L"正在读取设置…", true);
@@ -161,22 +174,25 @@ class SettingsWindow {
     int width = MulDiv(client.right, 96, static_cast<int>(dpi_)) - 250;
     int height = MulDiv(client.bottom, 96, static_cast<int>(dpi_));
     const int x = 214;
-    std::set<int> visible{1,2,20,21,22,25,Save,Close,Status,NavConnection,NavGeneration,NavAdvanced,NavLocal,NavAppearance};
-    if (page_ != 4) visible.insert(page_ == 3 ? LocalEnable : Enable);
+    std::set<int> visible{1,2,20,21,22,Save,Close,Status,NavConnection,NavGeneration,NavAdvanced,NavLocal,NavAppearance,NavTransfer};
+    if (page_ < 4) { visible.insert(page_ == 3 ? LocalEnable : Enable); visible.insert(25); }
+    if (page_ == 5) visible.erase(Save);
     frames_.clear();
     if (page_ == 0) visible.insert({3,4,5,23,24,31,32,33,URL,Key,ClearKey,Model,Models});
-    else if (page_ == 1) visible.insert({7,8,9,10,11,35,36,50,51,Timeout,Tokens,Debounce,Context,Effort,DisableThinking,Interval,Corrections,Diagnostics});
+    else if (page_ == 1) visible.insert({7,8,9,10,11,36,50,52,Timeout,Tokens,Debounce,Context,Effort,DisableThinking,Interval,Corrections,Diagnostics,Associations});
     else if (page_ == 2) visible.insert({6,12,13,34,37,ModelsURL,Extra});
     else if (page_ == 3) { visible.insert({40,41,42,43,44,45,46,LocalDownload}); if (download_active_) visible.insert(LocalCancel); }
-    else visible.insert({60,61,62,63,64,65,66,67,PageSize,FontPoint,LabelFontPoint,CommentFontPoint,Theme,DarkTheme,FontFace,Horizontal});
+    else if (page_ == 4) visible.insert({60,61,62,63,64,65,66,67,PageSize,FontPoint,LabelFontPoint,CommentFontPoint,Theme,DarkTheme,FontFace,Horizontal});
+    else visible.insert({70,71,72,73,74,IncludeKey,ExportSettings,ImportSettings});
     for (auto [id, control] : controls_) ShowWindow(control, visible.count(id) ? SW_SHOWNA : SW_HIDE);
-    const wchar_t* titles[] = {L"连接与模型", L"生成设置", L"高级参数", L"本地增强",L"候选与外观"};
-    const wchar_t* descriptions[] = {L"配置服务与模型，让输入更贴近当前语境。", L"调整响应节奏、文字语境与模型的思考方式。", L"为不同的服务配置独立地址和自定义请求参数。", L"为日常中文输入选择可选的离线语法模型。",L"调整候选数量、字号、排列方式和配色。"};
+    const wchar_t* titles[] = {L"连接与模型", L"生成设置", L"高级参数", L"本地增强",L"候选与外观",L"导入与导出"};
+    const wchar_t* descriptions[] = {L"配置服务与模型，让输入更贴近当前语境。", L"调整响应节奏、文字语境与模型的思考方式。", L"为不同的服务配置独立地址和自定义请求参数。", L"为日常中文输入选择可选的离线语法模型。",L"调整候选数量、字号、排列方式和配色。",L"将当前配置保存为文件，或从文件恢复。"};
     SetWindowTextW(controls_[20], titles[page_]); SetWindowTextW(controls_[2], descriptions[page_]);
     Place(1, 25, 28, 140, 40); Place(21, 26, 73, 140, 18); Place(22, 26, height-42, 140, 20);
-    for (int i = 0; i < 5; ++i) Place(NavConnection+i, 12, 142+i*52, 156, 44);
+    for (int i = 0; i < 6; ++i) Place(NavConnection+i, 12, 142+i*52, 156, 44);
     SetWindowTextW(controls_[Save],page_==4 ? L"保存并应用" : L"保存设置");
-    EnableWindow(controls_[Save],!appearance_deploy_ && (page_!=4 || appearance_loaded_));
+    EnableWindow(controls_[Save],!transfer_busy_ && !appearance_deploy_ && (page_!=4 || appearance_loaded_));
+    for (int id : {ExportSettings,ImportSettings,IncludeKey}) EnableWindow(controls_[id],!transfer_busy_ && !appearance_deploy_ && view_.contains("options"));
     Place(20, x, 28, width, 40); Place(2, x, 77, width, 22);
     Place(Enable, x, 115, 230, 26); Place(25, x+width-200, 120, 200, 18);
     Place(LocalEnable,x,115,230,26);
@@ -190,7 +206,7 @@ class SettingsWindow {
       const int labels[] = {7,8,9,50,10,11}, fields[] = {Timeout,Tokens,Debounce,Interval,Context,Effort};
       for (int i = 0; i < 6; ++i) { int left = x+(i%2)*(column+24), top = 173+(i/2)*88; Place(labels[i], left, top, column, 22); Box(fields[i], left, top+27, column); }
       Place(Corrections,x,438,column,26); Place(DisableThinking,x+column+24,438,column,26);
-      Place(35, x, 480, width, 20); Place(51,x,512,width,22);
+      Place(Associations,x,476,width,26); Place(52,x,512,width,22);
       Place(36, x, 548, width-155, 38); Place(Diagnostics,x+width-140,544,140,38);
     } else if (page_ == 2) {
       Place(6, x, 180, width, 22); Box(ModelsURL, x, 210, width); Place(34, x, 263, width, 20);
@@ -199,11 +215,15 @@ class SettingsWindow {
       Place(40,x,190,width,40); Place(41,x,240,width,22); Place(42,x,292,width-210,22);
       Place(LocalDownload,x+width-130,279,130,40); Place(LocalCancel,x+width-230,279,88,40);
       Place(43,x,360,width,30); Place(44,x,432,width,25); Place(45,x,468,width,35); Place(46,x,545,width,22);
-    } else {
+    } else if (page_ == 4) {
       int column=(width-24)/2;
       const int fields[]={PageSize,FontPoint,LabelFontPoint,CommentFontPoint,Theme,DarkTheme};
       for (int i=0;i<6;++i) {const int left=x+(i%2)*(column+24),top=173+(i/2)*83;Place(60+i,left,top,column,22);Box(fields[i],left,top+27,column);}
       Place(66,x,428,width,22);Box(FontFace,x,455,width);Place(Horizontal,x,519,width,26);Place(67,x,566,width,38);
+    } else {
+      Place(70,x,167,width,26); Place(71,x,207,width,42);
+      Place(IncludeKey,x,267,width,26); Place(72,x,305,width,42); Place(ExportSettings,x,361,150,40);
+      Place(73,x,443,width,26); Place(74,x,483,width,42); Place(ImportSettings,x,541,150,40);
     }
     Place(Status, x, height-56, width-246, 38); Place(Close, x+width-222, height-58, 80, 38); Place(Save, x+width-130, height-58, 130, 38);
     InvalidateRect(hwnd_, nullptr, TRUE);
@@ -254,6 +274,7 @@ class SettingsWindow {
     SendMessageW(controls_[Enable], BM_SETCHECK, options.value("enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(controls_[LocalEnable], BM_SETCHECK, options.value("local_model_enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(controls_[Corrections], BM_SETCHECK, options.value("allow_corrections", true) ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(controls_[Associations], BM_SETCHECK, options.value("allow_associations", true) ? BST_CHECKED : BST_UNCHECKED, 0);
     Text(Interval,std::to_string(options.value("request_interval_ms",1000)));
     for (auto [id, field] : std::vector<std::pair<int, const char*>>{{URL,"api_url"},{ModelsURL,"models_url"},{Model,"model"}}) Text(id, options.value(field, ""));
     for (auto [id, field] : std::vector<std::pair<int, const char*>>{{Timeout,"timeout_ms"},{Tokens,"max_output_tokens"},{Debounce,"debounce_ms"},{Context,"context_chars"}}) Text(id, std::to_string(options.at(field).get<int>()));
@@ -261,7 +282,7 @@ class SettingsWindow {
     Text(Key, ""); clear_key_ = false;
     SetWindowTextW(controls_[32],view.value("has_key",false) ? L"密钥已保存，输入框留空不会清除" : L"由 Windows 加密保存在本机");
     SendMessageW(controls_[Key], EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(view.value("has_key", false) ? L"已保存密钥，留空保持不变" : L"填写密钥，无鉴权服务可留空"));
-    loading_ = false; SyncThinkingFromJSON();
+    loading_ = false; SyncThinkingFromJSON(); Layout();
     StatusText(L"设置已读取。密钥由 Windows 当前用户保护。");
   }
   void SyncThinkingFromJSON() {
@@ -301,6 +322,7 @@ class SettingsWindow {
     });
   }
   void SaveSettings() {
+    if (transfer_busy_ || appearance_deploy_) return;
     if (!view_.contains("options")) { StatusText(L"尚未读取设置，请稍后重试。"); return; }
     auto options = view_["options"];
     options["enabled"] = SendMessageW(controls_[Enable], BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -310,6 +332,7 @@ class SettingsWindow {
     options["debounce_ms"] = Number(Debounce); options["context_chars"] = Number(Context);
     options["request_interval_ms"] = Number(Interval);
     options["allow_corrections"] = SendMessageW(controls_[Corrections],BM_GETCHECK,0,0) == BST_CHECKED;
+    options["allow_associations"] = SendMessageW(controls_[Associations],BM_GETCHECK,0,0) == BST_CHECKED;
     options["extra_body"] = gray::Json::parse(Text(Extra));
     if (!options["extra_body"].is_object()) throw std::runtime_error("高级参数应为 JSON 对象");
     auto key = Text(Key); std::string action = !key.empty() ? "replace" : clear_key_ ? "clear" : "keep";
@@ -324,7 +347,7 @@ class SettingsWindow {
   void Command(int id, int notification) {
     if (loading_) return;
     try {
-      if (id >= NavConnection && id <= NavAppearance && notification == BN_CLICKED) {
+      if (id >= NavConnection && id <= NavTransfer && notification == BN_CLICKED) {
         page_ = id-NavConnection; Layout();
         if (page_==3) Submit({{"kind","local_model_status"}},[this](gray::Json response) { if (Good(response)) ApplyLocalModel(response.value("local_model",gray::Json::object())); });
         if (page_==4 && !appearance_loaded_) Submit({{"kind","appearance_get"}},[this](gray::Json response) { if (Good(response)) ApplyAppearance(response.at("appearance")); });
@@ -348,7 +371,9 @@ class SettingsWindow {
       }
       if (id == LocalDownload) DownloadLocalModel();
       if (id == LocalCancel && download_task_) { download_task_->Cancel(); download_task_ = nullptr; download_active_ = false; StatusText(L"已取消下载。"); ApplyLocalModel(gray::Json::object()); Layout(); }
-      if (id == Save || id == IDOK) { if (page_==4) SaveAppearance(); else SaveSettings(); }
+      if (id == ExportSettings) ExportConfiguration();
+      if (id == ImportSettings) ImportConfiguration();
+      if (id == Save || id == IDOK) { if (page_==4) SaveAppearance(); else if (page_!=5) SaveSettings(); }
       if (id == Close || id == IDCANCEL) DestroyWindow(hwnd_);
     } catch (const std::exception&) { StatusText(L"字段格式有误，请检查数字和高级参数 JSON。"); }
   }
@@ -372,7 +397,7 @@ class SettingsWindow {
     appearance_loaded_=true;loading_=false;Layout();
   }
   void SaveAppearance() {
-    if (!appearance_loaded_ || appearance_deploy_) return;
+    if (!appearance_loaded_ || appearance_deploy_ || transfer_busy_) return;
     gray::Json options=appearance_view_.at("options");
     for (auto [id,key] : std::vector<std::pair<int,const char*>>{{PageSize,"page_size"},{FontPoint,"font_point"},{LabelFontPoint,"label_font_point"},{CommentFontPoint,"comment_font_point"}}) options[key]=Number(id);
     options["font_face"]=Text(FontFace);
@@ -386,18 +411,57 @@ class SettingsWindow {
     Submit({{"kind","appearance_save"},{"appearance_update",options}},[this](gray::Json response) {
       EnableWindow(controls_[Save],TRUE);if (!Good(response)) return;
       ApplyAppearance(response.at("appearance"));
+      StartDeployment();
+    });
+  }
+  void StartDeployment() {
       const auto program=gray::ProgramDirectory()/L"GrayIMEDeployer.exe";
       auto command=gray::QuoteArgument(program.wstring())+L" /deploy";
       STARTUPINFOW startup{sizeof(startup)};startup.dwFlags=STARTF_USESHOWWINDOW;startup.wShowWindow=SW_HIDE;
       PROCESS_INFORMATION process{};
       if (!CreateProcessW(program.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,program.parent_path().c_str(),&startup,&process)) {StatusText(L"配置已保存，启动重新部署失败。请使用托盘菜单重新部署。");return;}
       CloseHandle(process.hThread);appearance_deploy_=process.hProcess;Layout();StatusText(L"配置已保存，正在重新部署…");
-    });
   }
   void PollAppearanceDeployment() {
     if (!appearance_deploy_ || WaitForSingleObject(appearance_deploy_,0)!=WAIT_OBJECT_0) return;
     DWORD code=1;GetExitCodeProcess(appearance_deploy_,&code);CloseHandle(appearance_deploy_);appearance_deploy_=nullptr;
-    Layout();StatusText(code==0 ? L"候选与外观已保存并应用。" : L"配置已保存，重新部署失败，请检查 Rime 部署日志。");
+    Layout();StatusText(code==0 ? L"配置已保存并应用。" : L"配置已保存，重新部署失败，请检查 Rime 部署日志。");
+  }
+  void ExportConfiguration() {
+    if (transfer_busy_ || appearance_deploy_) return;
+    try {
+      const auto path=gray::SettingsFileDialog(hwnd_,true); if (path.empty()) return;
+      const bool key=SendMessageW(controls_[IncludeKey],BM_GETCHECK,0,0)==BST_CHECKED;
+      transfer_busy_=true; Layout(); StatusText(L"正在导出已保存的配置…");
+      Submit({{"kind","settings_export"},{"include_key",key}},[this,path](gray::Json response) {
+        transfer_busy_=false; Layout(); if (!Good(response)) return;
+        try { gray::WriteSettingsFile(path,response.at("settings_archive")); StatusText(L"配置已导出。"); }
+        catch (const std::exception& error) { StatusText(gray::Wide(error.what())); }
+        SendMessageW(controls_[IncludeKey],BM_SETCHECK,BST_UNCHECKED,0);
+      });
+    } catch (const std::exception& error) { StatusText(gray::Wide(error.what())); }
+  }
+  void ImportConfiguration() {
+    if (transfer_busy_ || appearance_deploy_) return;
+    try {
+      const auto path=gray::SettingsFileDialog(hwnd_,false); if (path.empty()) return;
+      const auto document=gray::ReadSettingsFile(path);
+      const auto& options=document.at("options"); const auto url=options.value("api_url","");
+      std::wstring message=L"服务地址："+gray::Wide(url)+L"\n模型："+gray::Wide(options.value("model",""))+L"\n\n";
+      if (document.contains("api_key") && !document["api_key"].is_null()) message+=L"文件包含密钥，将替换当前密钥。";
+      else if (url==view_.at("options").value("api_url","")) message+=L"文件未包含密钥，将保留当前服务的密钥。";
+      else message+=L"服务地址已改变，文件未包含密钥。将清除原密钥，请在导入后填写新服务的密钥。";
+      message+=L"\n\n导入会替换当前设置和候选外观，包括尚未保存的表单内容。是否继续？";
+      if (MessageBoxW(hwnd_,message.c_str(),L"导入配置",MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2)!=IDYES) return;
+      transfer_busy_=true; Layout(); StatusText(L"正在导入配置…");
+      Submit({{"kind","settings_import"},{"settings_archive",document}},[this](gray::Json response) {
+        transfer_busy_=false; Layout(); if (!Good(response)) return;
+        ApplyView(response.at("config")); ApplyAppearance(response.at("appearance")); ApplyLocalModel(response.value("local_model",gray::Json::object()));
+        ++form_version_;
+        if (auto server=FindWindowExW(HWND_MESSAGE,nullptr,L"GrayIMEPredictionController",nullptr)) PostMessageW(server,kSettingsChanged,0,0);
+        StartDeployment();
+      });
+    } catch (const std::exception& error) { StatusText(L"无法导入："+gray::Wide(error.what())); }
   }
   void ApplyLocalModel(const gray::Json& value) {
     local_info_ = value;
@@ -438,7 +502,7 @@ class SettingsWindow {
       }
       return;
     }
-    const bool tab = item->CtlID >= NavConnection && item->CtlID <= NavAppearance;
+    const bool tab = item->CtlID >= NavConnection && item->CtlID <= NavTransfer;
     const bool selected = tab && static_cast<int>(item->CtlID)-NavConnection == page_;
     const bool primary = item->CtlID == Save;
     const bool disabled = !!(item->itemState & ODS_DISABLED);
@@ -509,7 +573,7 @@ class SettingsWindow {
       auto found = self->frames_.find(static_cast<int>(id));
       if (found != self->frames_.end()) InvalidateRect(self->hwnd_,&found->second,FALSE);
     }
-    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable || id == Corrections || id == Horizontal)) {
+    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable || id == Corrections || id == Associations || id == IncludeKey || id == Horizontal)) {
       PAINTSTRUCT paint{}; auto dc = BeginPaint(control,&paint); self->PaintCheck(control,dc,static_cast<int>(id)); EndPaint(control,&paint); return 0;
     }
     auto result = DefSubclassProc(control,message,wparam,lparam);
@@ -567,6 +631,7 @@ class SettingsWindow {
   gray::Json local_info_ = gray::Json::object();
   gray::Json appearance_view_ = gray::Json::object();
   bool appearance_loaded_ = false;
+  bool transfer_busy_ = false;
   HANDLE appearance_deploy_ = nullptr;
   bool download_active_ = false;
   gray::AssistTask* download_task_ = nullptr;

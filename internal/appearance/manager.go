@@ -171,7 +171,9 @@ func patchValue(document *yaml.Node, key string, value any) error {
 		return errors.New("invalid_appearance_patch")
 	}
 	var encoded yaml.Node
-	if err := encoded.Encode(value); err != nil {
+	if node, ok := value.(*yaml.Node); ok {
+		encoded = *node
+	} else if err := encoded.Encode(value); err != nil {
 		return err
 	}
 	if existing := lookup(patch, key); existing != nil {
@@ -218,6 +220,10 @@ func write(path string, data []byte) error {
 	return os.Rename(name, path)
 }
 func (m *Manager) Save(options Options) (View, error) {
+	return m.save(options, nil, nil)
+}
+
+func (m *Manager) save(options Options, archive *Archive, commit func() error) (View, error) {
 	if err := options.Validate(); err != nil {
 		return View{}, err
 	}
@@ -231,21 +237,51 @@ func (m *Manager) Save(options Options) (View, error) {
 	for _, theme := range current.Themes {
 		themes[theme.ID] = true
 	}
+	if archive != nil {
+		for id := range archive.Schemes {
+			themes[id] = true
+		}
+	}
 	if !themes[options.ColorScheme] || !themes[options.ColorSchemeDark] {
 		return View{}, errors.New("unknown_color_scheme")
 	}
 	paths := []string{filepath.Join(m.directory, "default.custom.yaml"), filepath.Join(m.directory, "weasel.custom.yaml")}
 	updates := []map[string]any{{"menu/page_size": options.PageSize}, {"style/font_point": options.FontPoint, "style/label_font_point": options.LabelFontPoint, "style/comment_font_point": options.CommentFontPoint, "style/font_face": options.FontFace, "style/horizontal": options.Horizontal, "style/color_scheme": options.ColorScheme, "style/color_scheme_dark": options.ColorSchemeDark}}
+	if archive != nil {
+		style, err := archiveNode(archive.Style)
+		if err != nil {
+			return View{}, err
+		}
+		updates[1]["style"] = style
+		for id, raw := range archive.Schemes {
+			if id == "" || strings.ContainsAny(id, "/\x00") {
+				return View{}, errors.New("invalid_archive_theme")
+			}
+			node, err := archiveNode(raw)
+			if err != nil {
+				return View{}, err
+			}
+			updates[1]["preset_color_schemes/"+id] = node
+		}
+	}
 	payloads := make([][]byte, len(paths))
 	originals := make([][]byte, len(paths))
+	existed := make([]bool, len(paths))
 	for i, path := range paths {
 		originals[i], err = os.ReadFile(path)
+		existed[i] = err == nil
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return View{}, err
 		}
 		document, err := read(path)
 		if err != nil {
 			return View{}, err
+		}
+		if archive != nil && i == 1 {
+			removePatchSubtree(document, "style")
+			for id := range archive.Schemes {
+				removePatchSubtree(document, "preset_color_schemes/"+id)
+			}
 		}
 		keys := make([]string, 0, len(updates[i]))
 		for key := range updates[i] {
@@ -262,15 +298,33 @@ func (m *Manager) Save(options Options) (View, error) {
 			return View{}, err
 		}
 	}
+	rollback := func(written int, cause error) (View, error) {
+		for i := 0; i < written; i++ {
+			var restore error
+			if existed[i] {
+				restore = write(paths[i], originals[i])
+			} else {
+				restore = os.Remove(paths[i])
+			}
+			if restore != nil {
+				cause = errors.Join(cause, fmt.Errorf("appearance_rollback_failed: %w", restore))
+			}
+		}
+		return View{}, cause
+	}
 	for i, path := range paths {
 		if err = write(path, payloads[i]); err != nil {
-			for j := 0; j < i; j++ {
-				if rollback := write(paths[j], originals[j]); rollback != nil {
-					return View{}, fmt.Errorf("appearance_save_failed_and_rollback_failed: %w", rollback)
-				}
-			}
-			return View{}, err
+			return rollback(i, err)
 		}
 	}
-	return m.view()
+	view, err := m.view()
+	if err != nil {
+		return rollback(len(paths), err)
+	}
+	if commit != nil {
+		if err = commit(); err != nil {
+			return rollback(len(paths), err)
+		}
+	}
+	return view, nil
 }

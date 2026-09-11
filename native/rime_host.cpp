@@ -118,9 +118,13 @@ Json RimeHost::Diagnostics() const {
   try { return Json::parse(buffer); } catch (...) { return Json::object(); }
 }
 
-Json RimeHost::PredictRequest(const std::string& context, int timeout_ms, bool allow_corrections) {
+Json RimeHost::PredictRequest(const std::string& context, int timeout_ms, bool allow_corrections, bool allow_associations) {
   CheckThread();
   api_->set_property(session_, "gray_allow_corrections", allow_corrections ? "1" : "0");
+  api_->set_property(session_, "gray_allow_associations", allow_associations ? "1" : "0");
+  // 语义候选只用于发起请求时的输入；继续输入后不能靠放宽读音校验复用旧联想。
+  const auto association_key = GetInput() + "\t" + std::to_string(api_->get_caret_pos(session_));
+  api_->set_property(session_, "gray_association_input", association_key.c_str());
   accepted_suggestions_ = Json::array();
   last_sequence_ = 0;
   const auto local = NativeCandidates();
@@ -150,7 +154,7 @@ Json RimeHost::PredictRequest(const std::string& context, int timeout_ms, bool a
   deadline_ms_ = NowMS() + timeout_ms;
   return {{"version", 1}, {"id", "request-"+std::to_string(revision_)}, {"kind", "predict"},
           {"deadline_unix_ms", deadline_ms_}, {"predict", {{"snapshot", active_}, {"candidates", candidates_}, {"context", context},
-          {"pending_input", start <= caret && caret <= raw.size() ? raw.substr(start, caret-start) : raw}, {"composition_prefix", prefix}, {"allow_corrections", allow_corrections}}}};
+          {"pending_input", start <= caret && caret <= raw.size() ? raw.substr(start, caret-start) : raw}, {"composition_prefix", prefix}, {"allow_corrections", allow_corrections}, {"allow_associations", allow_associations}}}};
 }
 
 bool RimeHost::Apply(const Json& response) {

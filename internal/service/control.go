@@ -14,6 +14,7 @@ import (
 	"grayime/internal/model"
 	"grayime/internal/protocol"
 	"grayime/internal/scene"
+	"grayime/internal/settingsarchive"
 )
 
 // Control 在设置修改时取消旧接口的请求，配置与密钥使用同一版本快照。
@@ -113,6 +114,35 @@ func (c *Control) Handle(ctx context.Context, request protocol.Request) protocol
 	response := protocol.Response{Version: 1, ID: request.ID, Status: "ok"}
 	var err error
 	switch request.Kind {
+	case "settings_export":
+		c.mu.Lock()
+		var archive settingsarchive.Document
+		archive, err = settingsarchive.Export(c.store, c.appearance, request.IncludeKey)
+		c.mu.Unlock()
+		if err == nil {
+			response.SettingsArchive = &archive
+		}
+	case "settings_import":
+		if request.SettingsArchive.Options.LocalModelEnabled && !c.localModel.Status().Installed {
+			response.Status, response.Error = "error", "local_model_not_installed"
+			return response
+		}
+		c.mu.Lock()
+		var look appearance.View
+		look, err = settingsarchive.Import(c.store, c.appearance, *request.SettingsArchive)
+		if err == nil {
+			c.cache.Clear()
+			for _, cancel := range c.active {
+				cancel()
+			}
+			c.provider = nil
+			view := c.store.View()
+			local := c.localModel.Status()
+			response.Config = &view
+			response.Appearance = &look
+			response.LocalModel = &local
+		}
+		c.mu.Unlock()
 	case "appearance_get", "appearance_save":
 		var view appearance.View
 		if request.Kind == "appearance_save" {

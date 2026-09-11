@@ -19,14 +19,14 @@ AI 补充覆盖杨植麟、梁文锋、闫俊杰、姜大昕、唐杰、林俊�
 
 ## 按需调整
 
-程序数据目录为 `C:\Program Files\Gray-IME\0.1.2\data`，个人目录为 `%APPDATA%\Gray-IME`。要关闭某一中文来源，将程序目录中的 `gray_ime.dict.yaml` 复制到个人目录，在副本的 `import_tables` 中移除对应的 `moegirl`、`zhwiki` 或 `gray_llm`，保留基础表和 `gray_user_words`。个人副本会在升级时保留；以后安装包增加来源时，需要同步调整这个个人副本。各表直接挂在主词典下，不使用嵌套的 `import_tables`。
+程序数据目录为 `C:\Program Files\Gray-IME\0.1.3\data`，个人目录为 `%APPDATA%\Gray-IME`。要关闭某一中文来源，将程序目录中的 `gray_ime.dict.yaml` 复制到个人目录，在副本的 `import_tables` 中移除对应的 `moegirl`、`zhwiki` 或 `gray_llm`，保留基础表和 `gray_user_words`。个人副本会在升级时保留；以后安装包增加来源时，需要同步调整这个个人副本。各表直接挂在主词典下，不使用嵌套的 `import_tables`。
 
 要关闭英文 AI 补充，将程序目录中的 `melt_eng.dict.yaml` 复制到个人目录，从副本的 `import_tables` 中移除 `gray_llm_en`，保留原有两张英文词表。
 
 修改后，在设置界面点击“保存并应用”，或运行：
 
 ```powershell
-Start-Process -FilePath "$env:ProgramFiles\Gray-IME\0.1.2\GrayIMEDeployer.exe" -ArgumentList '/deploy' -WindowStyle Hidden -Wait
+Start-Process -FilePath "$env:ProgramFiles\Gray-IME\0.1.3\GrayIMEDeployer.exe" -ArgumentList '/deploy' -WindowStyle Hidden -Wait
 ```
 
 ## 构建与更新
@@ -37,7 +37,7 @@ AI 术语分别维护在 `rime/profiles/gray_llm.dict.yaml` 和 `gray_llm_en.dic
 
 ## 个人词和可撤销学习
 
-0.1.2 起，微软自学习导入词作为个人词优先参与同一输入范围的候选排序，已有自定义短语继续保留固定优先级。候选上的“个人”表示导入词优先，“常用”表示本地新增的使用记录。微软导出的真实使用次数仍标记为未知，个人词优先不伪装成已经恢复了微软的历史频次。
+微软自学习导入词作为个人词优先参与同一输入范围的候选排序。0.1.3 起，个人词、自定义短语和新学习词统一按实际使用次数排序；其他词使用得更多时，可以超过个人词和自定义短语，次数相同时保留原顺序。候选上的“个人”表示个人导入来源，“常用”表示本地新增的使用记录。微软导出的真实使用次数仍标记为未知，个人词优先不伪装成已经恢复了微软的历史频次。
 
 新客户端在文本成功写入输入框后记录一次学习。新记录保存在个人目录的 `gray_learning.userdb`，原来的 `rime_ice` 学习库仍保留并参与查询。每次上屏有独立编号，删改只撤销对应的一次增量；重复回执或重复撤销不会重复改变计数。AI 临时新词被选中后也可在本地继续召回。
 

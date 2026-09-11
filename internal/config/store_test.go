@@ -17,6 +17,7 @@ func TestSettingsProtectKeyAndRoundTripAllFields(t *testing.T) {
 	options := Defaults()
 	options.Enabled, options.APIURL, options.Model = true, "http://127.0.0.1:8901/v1", "自由填写的模型"
 	options.ModelsURL = "http://127.0.0.1:8901/custom/models"
+	options.AllowAssociations = false
 	options.ExtraBody["reasoning_effort"] = json.RawMessage(`"high"`)
 	options.ExtraBody["temperature"] = json.RawMessage(`0.25`)
 	const fakeKey = "fixture-only-not-a-real-api-key"
@@ -32,6 +33,9 @@ func TestSettingsProtectKeyAndRoundTripAllFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, key, err := loaded.Snapshot()
+	if view.Options.AllowAssociations {
+		t.Fatal("disabled associations did not persist")
+	}
 	if err != nil || key != fakeKey || !view.HasKey || view.Options.Model != options.Model || string(view.Options.ExtraBody["reasoning_effort"]) != `"high"` || view.Options.ModelsURL != options.ModelsURL {
 		t.Fatalf("round trip failed: err=%v", err)
 	}

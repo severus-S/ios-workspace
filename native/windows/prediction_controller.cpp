@@ -120,7 +120,7 @@ void PredictionController::UpdateTextContext(DWORD id, DWORD token, const Json& 
 void PredictionController::Start(DWORD id, Session& state) {
   state.due = 0;
   try {
-    auto request = state.engine->PredictRequest(UTF8(state.context.before), timeout_ms_, allow_corrections_);
+    auto request = state.engine->PredictRequest(UTF8(state.context.before), timeout_ms_, allow_corrections_, allow_associations_);
     request["predict"]["context_after"] = UTF8(state.context.after);
     const auto generation = ++state.generation;
     state.latest = nullptr; state.pending = nullptr;
@@ -160,6 +160,7 @@ void PredictionController::WriteDiagnostics(Session& state, const Json& response
     report["minimum_interval_ms"] = request_interval_ms_;
     report["online_enabled"] = enabled_;
     report["local_model_enabled"] = local_model_;
+    report["allow_associations"] = allow_associations_;
     report["server_pid"] = GetCurrentProcessId();
     report["program_directory"] = UTF8(ProgramDirectory().wstring());
     RIME_STRUCT(RimeStatus, status);
@@ -208,6 +209,7 @@ void PredictionController::Reload() {
           enabled_ = options.value("enabled", false); debounce_ms_ = options.value("debounce_ms", 600);
           request_interval_ms_ = options.value("request_interval_ms",1000);
           allow_corrections_ = options.value("allow_corrections",true);
+          allow_associations_ = options.value("allow_associations",true);
           local_model_ = options.value("local_model_enabled",false) && response.value("local_model",Json::object()).value("installed",false);
           timeout_ms_ = options.value("timeout_ms", 3000); context_chars_ = options.value("context_chars", 1000);
           for (auto& [id, state] : sessions_) { Cancel(state); state.engine->Freeze(); ApplySchema(state); }

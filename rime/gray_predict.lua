@@ -103,8 +103,14 @@ function M.filter.func(translation, env)
       if not chosen then
         local valid, completion, corrected
         valid, completion, corrected, reason = spelling.match(word.text, context.input:sub(word.first + 1, word.last), env.reverse, context:get_property("gray_allow_corrections") == "1")
+        local association = false
+        if not valid and reason ~= "invalid_text_length" and context:get_property("gray_allow_associations") == "1"
+            and context:get_property("gray_association_input") == context.input .. "\t" .. context.caret_pos then
+          -- 联想不要求中文读音对应输入；仍由宿主限制文本格式、范围和有效请求。
+          valid, association = true, true
+        end
         if valid then
-          local label = corrected and "AI 纠错" or completion and "AI 补全" or "AI"
+          local label = association and "AI 联想" or corrected and "AI 纠错" or completion and "AI 补全" or "AI"
           chosen = Candidate("gray_prediction", word.first, word.last, word.text, label)
         end
       end

@@ -1,4 +1,4 @@
-param([string]$PackageDirectory = 'release/Gray-IME-0.1.2', [switch]$TSF, [switch]$SettingsOnly, [switch]$Responses, [switch]$TSFOnly, [switch]$EmojiOnly, [switch]$EnhancementOnly, [string]$DataDirectory)
+param([string]$PackageDirectory = 'release/Gray-IME-0.1.3', [switch]$TSF, [switch]$SettingsOnly, [switch]$Responses, [switch]$TSFOnly, [switch]$EmojiOnly, [switch]$EnhancementOnly, [string]$DataDirectory)
 $ErrorActionPreference = 'Stop'
 $testRoot = Split-Path -Parent $PSScriptRoot
 $testPackagePath = if ([IO.Path]::IsPathRooted($PackageDirectory)) { $PackageDirectory } else { Join-Path $testRoot $PackageDirectory }

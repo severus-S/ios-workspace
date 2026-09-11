@@ -122,15 +122,15 @@ function M.rank(candidates, context, reverse)
   local function add(candidate, injected)
     local complete = candidate.start == first and candidate._end == last
     local text = candidate.text
-    local preferred = complete and (personal[text] or (counts[text] or 0) > 0)
-    local pinned = complete and fixed[text]
+    local preferred = complete and (personal[text] or fixed[text] or (counts[text] or 0) > 0)
     if preferred and not injected then
-      local label = personal[text] and "个人" or "常用"
+      local label = (personal[text] or fixed[text]) and "个人" or "常用"
       local comment = candidate.comment or ""
       candidate = ShadowCandidate(candidate, "gray_personal", text, comment == "" and label or comment .. " · " .. label, true)
     end
-    ranked[#ranked + 1] = {candidate = candidate, priority = pinned and 2 or preferred and 1 or 0,
-      count = preferred and not pinned and (counts[text] or 0) or 0, order = #ranked + 1, injected = injected}
+    -- 固定短语也参与累计使用排序；次数相同才保留原候选顺序。
+    ranked[#ranked + 1] = {candidate = candidate, priority = preferred and 1 or 0,
+      count = preferred and (counts[text] or 0) or 0, order = #ranked + 1, injected = injected}
     if complete then present[text] = true end
   end
   for _, candidate in ipairs(candidates) do add(candidate, false) end

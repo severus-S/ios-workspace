@@ -147,6 +147,8 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
   set(110, L"90"); set(111, L"300"); set(112, L"high");
   set(304, L"1200");
   SendMessageW(field(305), BM_SETCHECK, BST_UNCHECKED, 0);
+  Require(SendMessageW(field(307),BM_GETCHECK,0,0)==BST_CHECKED,"association_default_missing");
+  SendMessageW(field(307), BM_SETCHECK, BST_UNCHECKED, 0);
   SendMessageW(window, WM_COMMAND, MAKEWPARAM(112, CBN_EDITCHANGE), reinterpret_cast<LPARAM>(field(112)));
   SendMessageW(field(113), BM_SETCHECK, BST_CHECKED, 0);
   SendMessageW(window, WM_COMMAND, MAKEWPARAM(113, BN_CLICKED), reinterpret_cast<LPARAM>(field(113)));
@@ -158,7 +160,7 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
   }
   Require(options["model"] == "fixture-manual" && options["timeout_ms"] == 3210 && options["max_output_tokens"] == 640 && options["debounce_ms"] == 90 && options["context_chars"] == 300, "settings_ui_save_failed");
   Require(options["extra_body"]["reasoning_effort"] == "high" && options["extra_body"]["thinking"]["type"] == "disabled", "thinking_controls_failed");
-  Require(options["request_interval_ms"] == 1200 && options["allow_corrections"] == false, "prediction_controls_failed");
+  Require(options["request_interval_ms"] == 1200 && options["allow_corrections"] == false && options["allow_associations"] == false, "prediction_controls_failed");
   // 窗口只在本探针创建的桌面内显示，不切换用户正在使用的桌面。
   ShowWindow(window, SW_SHOWNOACTIVATE); UpdateWindow(window); Sleep(100);
   CaptureWindow(window, data/L"settings-preview.png");
@@ -190,6 +192,17 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
   Require(appearance["options"]["page_size"]==7 && appearance["options"]["font_point"]==17 && appearance["options"]["horizontal"]==false,"appearance_ui_save_failed");
   CaptureWindow(window,data/L"settings-appearance.png");
   report["checks"].push_back({{"check","appearance_save_and_deploy"},{"appearance",appearance["options"]}});
+  SendMessageW(window,WM_COMMAND,MAKEWPARAM(206,BN_CLICKED),0); Sleep(50);
+  Require(IsWindowVisible(field(501)) && IsWindowVisible(field(502)) && SendMessageW(field(503),BM_GETCHECK,0,0)==BST_UNCHECKED,"settings_transfer_ui_missing");
+  CaptureWindow(window,data/L"settings-transfer.png");
+  auto archive=Control({{"kind","settings_export"}}).at("settings_archive");
+  Require(!archive.contains("api_key") && archive["options"]==options,"settings_export_defaults_failed");
+  auto keyed=Control({{"kind","settings_export"},{"include_key",true}}).at("settings_archive");
+  Require(keyed.value("api_key","")=="fixture-only-not-a-real-key","settings_export_explicit_key_failed");
+  archive["options"]["allow_associations"]=true;
+  const auto imported=Control({{"kind","settings_import"},{"settings_archive",archive}});
+  Require(imported["config"]["options"]["allow_associations"]==true && imported["config"]["has_key"]==true && imported["appearance"]["options"]==appearance["options"],"settings_archive_roundtrip_failed");
+  report["checks"].push_back({{"check","settings_archive_default_no_key_explicit_key_and_import"}});
   PostMessageW(window, WM_CLOSE, 0, 0);
   Require(WaitForSingleObject(settings.process.hProcess, 4000) == WAIT_OBJECT_0, "settings_close_failed");
   report["checks"].push_back({{"check","settings_model_list_custom_model_and_parameters"},{"options",options},{"screenshot",gray::UTF8((data/L"settings-preview.png").wstring())}});
@@ -212,6 +225,7 @@ void CheckEnhancement(Input& input, const std::filesystem::path& package,
   Require(view["local_model"].value("installed",false),"enhancement_model_missing");
   auto options = view["config"]["options"];
   options["enabled"]=true; options["api_url"]=endpoint; options["model"]="fixture-fast";
+  options["allow_associations"]=true;
   auto controller=FindWindowExW(HWND_MESSAGE,nullptr,L"GrayIMEPredictionController",nullptr);
   Require(controller!=nullptr,"enhancement_controller_missing");
   for (bool enabled : {true,false}) {
@@ -228,6 +242,12 @@ void CheckEnhancement(Input& input, const std::filesystem::path& package,
     input.Key('2'); Require(input.commit==L"流式喵","enhancement_ai_commit_failed");
     report["checks"].push_back({{"check","enhancement_online_prediction"},{"enabled",enabled},{"committed",gray::UTF8(input.commit)}});
     Require(!input.learning_id.empty() && input.client.UpdateLearning(L"undo\t"+input.learning_id+L"\t"),"enhancement_learning_undo_failed");
+    input.Clear(); input.Type("llm"); const auto local_first=input.context.cinfo.candies[0].str;
+    Require(input.Wait(L"大语言模型"),"enhancement_association_missing");
+    Require(input.context.cinfo.candies[0].str==local_first && input.context.cinfo.candies[1].str==L"大语言模型","enhancement_association_order_wrong");
+    input.Key('2'); Require(input.commit==L"大语言模型","enhancement_association_commit_failed");
+    Require(input.client.UpdateLearning(L"undo\t"+input.learning_id+L"\t"),"enhancement_association_learning_undo_failed");
+    report["checks"].push_back({{"check","enhancement_semantic_association"},{"enabled",enabled},{"committed",gray::UTF8(input.commit)}});
     input.Clear(); input.Type("zangsongdefulilian");
     Require(input.context.cinfo.candies[0].str==L"葬送的芙莉莲","enhancement_lexicon_missing");
   }

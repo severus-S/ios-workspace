@@ -7,6 +7,7 @@ import (
 	"grayime/internal/appearance"
 	"grayime/internal/config"
 	"grayime/internal/localmodel"
+	"grayime/internal/settingsarchive"
 )
 
 const Version = 1
@@ -48,9 +49,10 @@ type PredictInput struct {
 	CompositionPrefix string      `json:"composition_prefix,omitempty"`
 	PendingInput      string      `json:"pending_input,omitempty"`
 	AllowCorrections  bool        `json:"allow_corrections"`
+	AllowAssociations bool        `json:"allow_associations"`
 }
 
-// Proposal 是模型提议，只有原生宿主通过独立读音校验后才成为候选。
+// Proposal 是模型提议，原生宿主按当前拼音或语义联想模式校验后才成为候选。
 type Proposal struct {
 	Text      string   `json:"text"`
 	Syllables []string `json:"syllables"`
@@ -81,36 +83,39 @@ type Frame struct {
 }
 
 type Request struct {
-	Version          int                 `json:"version"`
-	ID               string              `json:"id"`
-	Kind             string              `json:"kind"`
-	DeadlineUnixMS   int64               `json:"deadline_unix_ms"`
-	Predict          *PredictInput       `json:"predict,omitempty"`
-	Frame            *Frame              `json:"frame,omitempty"`
-	CancelID         string              `json:"cancel_id,omitempty"`
-	ConfigUpdate     *config.Update      `json:"config_update,omitempty"`
-	ModelsQuery      *config.ModelsQuery `json:"models_query,omitempty"`
-	AppearanceUpdate *appearance.Options `json:"appearance_update,omitempty"`
+	Version          int                       `json:"version"`
+	ID               string                    `json:"id"`
+	Kind             string                    `json:"kind"`
+	DeadlineUnixMS   int64                     `json:"deadline_unix_ms"`
+	Predict          *PredictInput             `json:"predict,omitempty"`
+	Frame            *Frame                    `json:"frame,omitempty"`
+	CancelID         string                    `json:"cancel_id,omitempty"`
+	ConfigUpdate     *config.Update            `json:"config_update,omitempty"`
+	ModelsQuery      *config.ModelsQuery       `json:"models_query,omitempty"`
+	AppearanceUpdate *appearance.Options       `json:"appearance_update,omitempty"`
+	IncludeKey       bool                      `json:"include_key,omitempty"`
+	SettingsArchive  *settingsarchive.Document `json:"settings_archive,omitempty"`
 }
 
 type Response struct {
-	Version     int                `json:"version"`
-	ID          string             `json:"id"`
-	Status      string             `json:"status"`
-	Snapshot    *Snapshot          `json:"snapshot,omitempty"`
-	Suggestions []Suggestion       `json:"suggestions,omitempty"`
-	Preview     string             `json:"preview,omitempty"`
-	Rejections  []string           `json:"rejections,omitempty"`
-	Sequence    int                `json:"sequence"`
-	Scene       *Scene             `json:"scene,omitempty"`
-	SceneKey    *SceneKey          `json:"scene_key,omitempty"`
-	Cached      bool               `json:"cached"`
-	ElapsedMS   int64              `json:"elapsed_ms"`
-	Error       string             `json:"error,omitempty"`
-	Config      *config.View       `json:"config,omitempty"`
-	Models      []string           `json:"models,omitempty"`
-	LocalModel  *localmodel.Status `json:"local_model,omitempty"`
-	Appearance  *appearance.View   `json:"appearance,omitempty"`
+	Version         int                       `json:"version"`
+	ID              string                    `json:"id"`
+	Status          string                    `json:"status"`
+	Snapshot        *Snapshot                 `json:"snapshot,omitempty"`
+	Suggestions     []Suggestion              `json:"suggestions,omitempty"`
+	Preview         string                    `json:"preview,omitempty"`
+	Rejections      []string                  `json:"rejections,omitempty"`
+	Sequence        int                       `json:"sequence"`
+	Scene           *Scene                    `json:"scene,omitempty"`
+	SceneKey        *SceneKey                 `json:"scene_key,omitempty"`
+	Cached          bool                      `json:"cached"`
+	ElapsedMS       int64                     `json:"elapsed_ms"`
+	Error           string                    `json:"error,omitempty"`
+	Config          *config.View              `json:"config,omitempty"`
+	Models          []string                  `json:"models,omitempty"`
+	LocalModel      *localmodel.Status        `json:"local_model,omitempty"`
+	Appearance      *appearance.View          `json:"appearance,omitempty"`
+	SettingsArchive *settingsarchive.Document `json:"settings_archive,omitempty"`
 }
 
 func (r Request) Validate(now time.Time) error {
@@ -126,8 +131,14 @@ func (r Request) Validate(now time.Time) error {
 	if r.Kind == "clear_scene" {
 		return nil
 	}
-	if r.Kind == "config_get" || r.Kind == "local_model_status" || r.Kind == "local_model_download" || r.Kind == "appearance_get" {
+	if r.Kind == "config_get" || r.Kind == "local_model_status" || r.Kind == "local_model_download" || r.Kind == "appearance_get" || r.Kind == "settings_export" {
 		return nil
+	}
+	if r.Kind == "settings_import" {
+		if r.SettingsArchive == nil {
+			return errors.New("missing_settings_archive")
+		}
+		return r.SettingsArchive.Validate()
 	}
 	if r.Kind == "appearance_save" {
 		if r.AppearanceUpdate == nil {
