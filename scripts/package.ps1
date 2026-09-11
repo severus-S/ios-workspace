@@ -9,10 +9,12 @@ foreach ($name in @('GrayIMEServer.exe', 'GrayIMEDeployer.exe', 'grayime.dll', '
 foreach ($name in @('gray-assist.exe', 'gray-settings.exe', 'gray-profile.exe', 'gray-dict.exe')) {
     Copy-Item -LiteralPath (Join-Path $packageRoot "build/$name") -Destination $packageDirectory -Force
 }
-foreach ($name in @('install.ps1','install.cmd')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $packageDirectory -Force }
+foreach ($name in @('install.ps1','install.cmd','helper-lifecycle.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $packageDirectory -Force }
 # Windows PowerShell 5.1 依赖 BOM 正确读取中文安装提示。
 $installerPath = Join-Path $packageDirectory 'install.ps1'
 [IO.File]::WriteAllText($installerPath,[IO.File]::ReadAllText($installerPath),(New-Object Text.UTF8Encoding($true)))
+$helperLifecyclePath = Join-Path $packageDirectory 'helper-lifecycle.ps1'
+[IO.File]::WriteAllText($helperLifecyclePath,[IO.File]::ReadAllText($helperLifecyclePath),(New-Object Text.UTF8Encoding($true)))
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/INSTALL.md') -Destination (Join-Path $packageDirectory '安装说明.md') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/LEXICONS.md') -Destination (Join-Path $packageDirectory '词库说明.md') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/THIRD-PARTY.md') -Destination $packageDirectory -Force

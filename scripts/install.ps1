@@ -100,6 +100,10 @@ if ($Uninstall) {
     foreach ($name in @('Gray-IME 设置.lnk','启动 Gray-IME.lnk')) { Remove-Item -LiteralPath (Join-Path $shortcutDirectory $name) -Force -ErrorAction SilentlyContinue }
     Write-Output 'Gray-IME 已卸载，个人词库、模型与设置仍保留在 AppData\Roaming\Gray-IME。'
 } else {
+    . (Join-Path $installSource 'helper-lifecycle.ps1')
+    $installUserSID = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $retiredHelpers = @(Update-GrayHelper -InstallBase $installBase -InstallTarget $installTarget -DataDirectory (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Gray-IME') -PipeName ('gray-ime-assist-' + $installUserSID))
+    if ($retiredHelpers.Count) { Write-Output '已切换到本次安装版本的辅助进程。' }
     $afterText = & (Join-Path $installTarget 'gray-profile.exe') --enable
     if ($LASTEXITCODE -ne 0) { throw '系统注册完成，但为当前用户启用输入法失败' }
     $after = $afterText | ConvertFrom-Json
