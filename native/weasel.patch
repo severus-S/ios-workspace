@@ -1,5 +1,5 @@
 diff --git a/RimeWithWeasel/RimeWithWeasel.cpp b/RimeWithWeasel/RimeWithWeasel.cpp
-index 709cd7e..80b35aa 100644
+index 709cd7e..abb301f 100644
 --- a/RimeWithWeasel/RimeWithWeasel.cpp
 +++ b/RimeWithWeasel/RimeWithWeasel.cpp
 @@ -1,4 +1,4 @@
@@ -189,7 +189,7 @@ index 709cd7e..80b35aa 100644
      }
    } else if (m_message_type == "schema") {
      tips = /*L"【" + */ status.schema_name /* + L"】"*/;
-@@ -738,7 +758,26 @@ inline std::string _GetLabelText(const std::vector<Text>& labels,
+@@ -738,7 +758,40 @@ inline std::string _GetLabelText(const std::vector<Text>& labels,
    return wtou8(std::wstring(buffer));
  }
  
@@ -208,6 +208,20 @@ index 709cd7e..80b35aa 100644
 +  return !m_disabled && m_learning && m_learning->Apply(text);
 +}
 +
++bool RimeWithWeaselHandler::ManageLearning(const std::wstring& text, EatLine eat) {
++  if (m_disabled || !m_learning) return false;
++  try {
++    const auto request = gray::Json::parse(wtou8(text));
++    if (!std::filesystem::equivalent(std::filesystem::u8path(request.at("directory").get<std::string>()), WeaselUserDataPath())) {
++      std::wstring error=L"{\"status\":\"error\",\"error\":\"word_directory_mismatch\"}"; return eat(error);
++    }
++    auto response = m_learning->Manage(gray::Wide(request.at("command").get<std::string>()));
++    return !response.empty() && eat(response);
++  } catch (...) {
++    std::wstring error=L"{\"status\":\"error\",\"error\":\"invalid_word_request\"}"; return eat(error);
++  }
++}
++
 +bool RimeWithWeaselHandler::RefreshCandidates(DWORD ipc_id, EatLine eat) {
 +  if (m_disabled || !m_prediction || !m_prediction->Refresh(ipc_id)) return false;
 +  return _Respond(ipc_id, eat, false);
@@ -217,7 +231,7 @@ index 709cd7e..80b35aa 100644
    std::wstring body;
    body.reserve(4096);
    std::vector<const char*> actions;
-@@ -747,10 +786,12 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
+@@ -747,10 +800,12 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
    SessionStatus& session_status = get_session_status(ipc_id);
    RimeSessionId session_id = session_status.session_id;
    RIME_STRUCT(RimeCommit, commit);
@@ -232,7 +246,7 @@ index 709cd7e..80b35aa 100644
      rime_api->free_commit(&commit);
    }
  
-@@ -803,6 +844,9 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
+@@ -803,6 +858,9 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
          return std::to_wstring(utf8towcslen(u8str, len));
        };
        actions.push_back("ctx");
@@ -242,7 +256,7 @@ index 709cd7e..80b35aa 100644
        switch (session_status.style.preedit_type) {
          case UIStyle::PREVIEW: {
            if (ctx.commit_text_preview) {
-@@ -1478,6 +1522,9 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
+@@ -1478,6 +1536,9 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
  
  void RimeWithWeaselHandler::_GetContext(Context& weasel_context,
                                          RimeSessionId session_id) {
@@ -555,10 +569,10 @@ index 7aaf7d2..82012c4 100644
    if (line.empty() || line.find_first_of(L'#') == 0)
      return;
 diff --git a/WeaselIPC/WeaselClientImpl.cpp b/WeaselIPC/WeaselClientImpl.cpp
-index 26122ad..48b20fc 100644
+index 26122ad..99f6d3e 100644
 --- a/WeaselIPC/WeaselClientImpl.cpp
 +++ b/WeaselIPC/WeaselClientImpl.cpp
-@@ -96,6 +96,26 @@ bool ClientImpl::HighlightCandidateOnCurrentPage(size_t index) {
+@@ -96,6 +96,35 @@ bool ClientImpl::HighlightCandidateOnCurrentPage(size_t index) {
    return ret != 0;
  }
  
@@ -582,10 +596,19 @@ index 26122ad..48b20fc 100644
 +  return _SendMessage(WEASEL_IPC_UPDATE_LEARNING,0,session_id)!=0;
 +}
 +
++bool ClientImpl::ManageLearning(const std::wstring& text, std::wstring& response) {
++  if (!channel.Connected() || text.size()>1024) return false;
++  channel << text.c_str();
++  if (!_SendMessage(WEASEL_IPC_MANAGE_LEARNING,0,0)) return false;
++  return GetResponseData([&response](LPWSTR data, UINT size) {
++    response.assign(data,wcsnlen(data,size)); return !response.empty();
++  });
++}
++
  bool ClientImpl::ChangePage(bool backward) {
    if (!_Active())
      return false;
-@@ -185,7 +205,8 @@ bool ClientImpl::GetResponseData(ResponseHandler const& handler) {
+@@ -185,7 +214,8 @@ bool ClientImpl::GetResponseData(ResponseHandler const& handler) {
  bool ClientImpl::_WriteClientInfo() {
    channel << L"action=session\n";
    channel << L"session.client_app=" << app_name.c_str() << L"\n";
@@ -595,7 +618,7 @@ index 26122ad..48b20fc 100644
    channel << L".\n";
    return true;
  }
-@@ -244,6 +265,11 @@ bool Client::ChangePage(bool backward) {
+@@ -244,6 +274,12 @@ bool Client::ChangePage(bool backward) {
    return m_pImpl->ChangePage(backward);
  }
  
@@ -603,15 +626,16 @@ index 26122ad..48b20fc 100644
 +DWORD Client::ContextRequest() { return m_pImpl->ContextRequest(); }
 +bool Client::UpdateTextContext(DWORD token, const std::wstring& text) { return m_pImpl->UpdateTextContext(token,text); }
 +bool Client::UpdateLearning(const std::wstring& text) { return m_pImpl->UpdateLearning(text); }
++bool Client::ManageLearning(const std::wstring& text, std::wstring& response) { return m_pImpl->ManageLearning(text,response); }
 +
  void Client::UpdateInputPosition(RECT const& rc) {
    m_pImpl->UpdateInputPosition(rc);
  }
 diff --git a/WeaselIPC/WeaselClientImpl.h b/WeaselIPC/WeaselClientImpl.h
-index 7602792..fbbbf9d 100644
+index 7602792..c90c019 100644
 --- a/WeaselIPC/WeaselClientImpl.h
 +++ b/WeaselIPC/WeaselClientImpl.h
-@@ -23,6 +23,10 @@ class ClientImpl {
+@@ -23,6 +23,11 @@ class ClientImpl {
    bool SelectCandidateOnCurrentPage(size_t index);
    bool HighlightCandidateOnCurrentPage(size_t index);
    bool ChangePage(bool backward);
@@ -619,10 +643,11 @@ index 7602792..fbbbf9d 100644
 +  DWORD ContextRequest();
 +  bool UpdateTextContext(DWORD token, const std::wstring& text);
 +  bool UpdateLearning(const std::wstring& text);
++  bool ManageLearning(const std::wstring& text, std::wstring& response);
    void UpdateInputPosition(RECT const& rc);
    void FocusIn();
    void FocusOut();
-@@ -46,4 +50,4 @@ class ClientImpl {
+@@ -46,4 +51,4 @@ class ClientImpl {
    PipeChannel<PipeMessage> channel;
  };
  
@@ -630,7 +655,7 @@ index 7602792..fbbbf9d 100644
 \ No newline at end of file
 +}  // namespace weasel
 diff --git a/WeaselIPCServer/WeaselServerImpl.cpp b/WeaselIPCServer/WeaselServerImpl.cpp
-index 0c27644..e2f7499 100644
+index 0c27644..eac1a8e 100644
 --- a/WeaselIPCServer/WeaselServerImpl.cpp
 +++ b/WeaselIPCServer/WeaselServerImpl.cpp
 @@ -70,6 +70,7 @@ LRESULT ServerImpl::OnCreate(UINT uMsg,
@@ -658,7 +683,7 @@ index 0c27644..e2f7499 100644
      std::lock_guard guard(g_api_mutex);
 -    HandlePipeMessage(msg, resp);
 +    std::wstring client_info;
-+    if (msg.Msg == WEASEL_IPC_START_SESSION || msg.Msg == WEASEL_IPC_UPDATE_TEXT_CONTEXT || msg.Msg == WEASEL_IPC_UPDATE_LEARNING) {
++    if (msg.Msg == WEASEL_IPC_START_SESSION || msg.Msg == WEASEL_IPC_UPDATE_TEXT_CONTEXT || msg.Msg == WEASEL_IPC_UPDATE_LEARNING || msg.Msg == WEASEL_IPC_MANAGE_LEARNING) {
 +      auto data = reinterpret_cast<LPWSTR>(channel->ReceiveBuffer());
 +      client_info.assign(data, wcsnlen(data, msg.Msg == WEASEL_IPC_UPDATE_TEXT_CONTEXT ? 32700 : WEASEL_IPC_BUFFER_LENGTH));
 +    }
@@ -678,7 +703,7 @@ index 0c27644..e2f7499 100644
    _Module.RemoveMessageLoop();
    return nRet;
  }
-@@ -204,13 +216,30 @@ DWORD ServerImpl::OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam) {
+@@ -204,13 +216,34 @@ DWORD ServerImpl::OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam) {
    return m_pRequestHandler->FindSession(lParam);
  }
  
@@ -693,6 +718,10 @@ index 0c27644..e2f7499 100644
 +
 +DWORD ServerImpl::OnUpdateLearning(WEASEL_IPC_COMMAND, DWORD, DWORD) {
 +  return m_pRequestHandler && m_pRequestHandler->UpdateLearning(client_info_);
++}
++
++DWORD ServerImpl::OnManageLearning(WEASEL_IPC_COMMAND, DWORD, DWORD) {
++  return m_pRequestHandler && m_pRequestHandler->ManageLearning(client_info_, [this](std::wstring& text) { *channel << text; return true; });
 +}
 +
 +DWORD ServerImpl::OnRefreshCandidates(WEASEL_IPC_COMMAND, DWORD, DWORD session_id) {
@@ -710,7 +739,7 @@ index 0c27644..e2f7499 100644
        [this](std::wstring& msg) -> bool {
          *channel << msg;
          return true;
-@@ -393,6 +422,10 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
+@@ -393,6 +426,11 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
  
    MAP_PIPE_MSG_HANDLE(pipe_msg.Msg, pipe_msg.wParam, pipe_msg.lParam)
    PIPE_MSG_HANDLE(WEASEL_IPC_ECHO, OnEcho)
@@ -718,11 +747,12 @@ index 0c27644..e2f7499 100644
 +  PIPE_MSG_HANDLE(WEASEL_IPC_CONTEXT_REQUEST, OnContextRequest)
 +  PIPE_MSG_HANDLE(WEASEL_IPC_UPDATE_TEXT_CONTEXT, OnUpdateTextContext)
 +  PIPE_MSG_HANDLE(WEASEL_IPC_UPDATE_LEARNING, OnUpdateLearning)
++  PIPE_MSG_HANDLE(WEASEL_IPC_MANAGE_LEARNING, OnManageLearning)
    PIPE_MSG_HANDLE(WEASEL_IPC_START_SESSION, OnStartSession)
    PIPE_MSG_HANDLE(WEASEL_IPC_END_SESSION, OnEndSession)
    PIPE_MSG_HANDLE(WEASEL_IPC_PROCESS_KEY_EVENT, OnKeyEvent)
 diff --git a/WeaselIPCServer/WeaselServerImpl.h b/WeaselIPCServer/WeaselServerImpl.h
-index e826d06..9a8e780 100644
+index e826d06..4c7f6cf 100644
 --- a/WeaselIPCServer/WeaselServerImpl.h
 +++ b/WeaselIPCServer/WeaselServerImpl.h
 @@ -7,6 +7,7 @@
@@ -741,7 +771,7 @@ index e826d06..9a8e780 100644
    END_MSG_MAP()
  
    LRESULT OnColorChange(UINT uMsg,
-@@ -53,6 +55,11 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
+@@ -53,6 +55,12 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
                                   BOOL& bHandled);
    DWORD OnCommand(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
    DWORD OnEcho(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
@@ -749,11 +779,12 @@ index e826d06..9a8e780 100644
 +  DWORD OnContextRequest(WEASEL_IPC_COMMAND, DWORD, DWORD session_id);
 +  DWORD OnUpdateTextContext(WEASEL_IPC_COMMAND, DWORD token, DWORD session_id);
 +  DWORD OnUpdateLearning(WEASEL_IPC_COMMAND, DWORD, DWORD);
++  DWORD OnManageLearning(WEASEL_IPC_COMMAND, DWORD, DWORD);
 +  LRESULT OnGrayDispatch(UINT, WPARAM, LPARAM, BOOL&) { dispatch_->Drain(); return 0; }
    DWORD OnStartSession(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
    DWORD OnEndSession(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
    DWORD OnKeyEvent(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
-@@ -107,6 +114,8 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
+@@ -107,6 +115,8 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
    HMODULE m_hUser32Module;
    SecurityAttribute sa;
    BOOL m_darkMode;
@@ -1826,7 +1857,7 @@ index b1120e8..1e7a26f 100644
    // 重載函數調用運算符, 以扮做ResponseHandler
    bool operator()(LPWSTR buffer, UINT length);
 diff --git a/include/RimeWithWeasel.h b/include/RimeWithWeasel.h
-index ab20d8d..66f360b 100644
+index ab20d8d..293fa13 100644
 --- a/include/RimeWithWeasel.h
 +++ b/include/RimeWithWeasel.h
 @@ -6,6 +6,8 @@
@@ -1838,7 +1869,7 @@ index ab20d8d..66f360b 100644
  
  struct CaseInsensitiveCompare {
    bool operator()(const std::string& str1, const std::string& str2) const {
-@@ -62,6 +64,10 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+@@ -62,6 +64,11 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
                           const std::string& opt,
                           bool val);
    virtual void UpdateColorTheme(BOOL darkMode);
@@ -1846,10 +1877,11 @@ index ab20d8d..66f360b 100644
 +  virtual DWORD ContextRequest(DWORD ipc_id);
 +  virtual void UpdateTextContext(DWORD ipc_id, DWORD token, const std::wstring& text);
 +  virtual bool UpdateLearning(const std::wstring& text);
++  virtual bool ManageLearning(const std::wstring& text, EatLine eat);
  
    void OnUpdateUI(std::function<void()> const& cb);
  
-@@ -74,7 +80,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+@@ -74,7 +81,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
    void _LoadAppInlinePreeditSet(WeaselSessionId ipc_id,
                                  bool ignore_app_name = false);
    bool _ShowMessage(weasel::Context& ctx, weasel::Status& status);
@@ -1858,7 +1890,7 @@ index ab20d8d..66f360b 100644
    void _ReadClientInfo(WeaselSessionId ipc_id, LPWSTR buffer);
    void _GetCandidateInfo(weasel::CandidateInfo& cinfo, RimeContext& ctx);
    void _GetStatus(weasel::Status& stat,
-@@ -120,4 +126,6 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
+@@ -120,4 +127,6 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
    bool m_global_ascii_mode;
    int m_show_notifications_time;
    DWORD m_pid;
@@ -1883,7 +1915,7 @@ index 09625e4..41271f5 100644
  #define STRINGIZE(x) #x
  #define VERSION_STR(x) STRINGIZE(x)
 diff --git a/include/WeaselIPC.h b/include/WeaselIPC.h
-index 27bfd63..67f35c9 100644
+index 27bfd63..b550a57 100644
 --- a/include/WeaselIPC.h
 +++ b/include/WeaselIPC.h
 @@ -1,13 +1,14 @@
@@ -1904,7 +1936,7 @@ index 27bfd63..67f35c9 100644
  
  #define WEASEL_IPC_METADATA_SIZE 1024
  #define WEASEL_IPC_BUFFER_SIZE (4 * 1024)
-@@ -32,6 +33,10 @@ enum WEASEL_IPC_COMMAND {
+@@ -32,6 +33,11 @@ enum WEASEL_IPC_COMMAND {
    WEASEL_IPC_SELECT_CANDIDATE_ON_CURRENT_PAGE,
    WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
    WEASEL_IPC_CHANGE_PAGE,
@@ -1912,10 +1944,11 @@ index 27bfd63..67f35c9 100644
 +  WEASEL_IPC_CONTEXT_REQUEST,
 +  WEASEL_IPC_UPDATE_TEXT_CONTEXT,
 +  WEASEL_IPC_UPDATE_LEARNING,
++  WEASEL_IPC_MANAGE_LEARNING,
    WEASEL_IPC_LAST_COMMAND
  };
  
-@@ -85,6 +90,10 @@ struct RequestHandler {
+@@ -85,6 +91,11 @@ struct RequestHandler {
    virtual void EndMaintenance() {}
    virtual void SetOption(DWORD session_id, const std::string& opt, bool val) {}
    virtual void UpdateColorTheme(BOOL darkMode) {}
@@ -1923,10 +1956,11 @@ index 27bfd63..67f35c9 100644
 +  virtual DWORD ContextRequest(DWORD session_id) { return 0; }
 +  virtual void UpdateTextContext(DWORD session_id, DWORD token, const std::wstring& text) {}
 +  virtual bool UpdateLearning(const std::wstring& text) { return false; }
++  virtual bool ManageLearning(const std::wstring& text, EatLine eat) { return false; }
  };
  
  // 處理server端回應之物件
-@@ -136,6 +145,10 @@ class Client {
+@@ -136,6 +147,11 @@ class Client {
    bool HighlightCandidateOnCurrentPage(size_t index);
    // 翻页，backward = true 向前翻，false向后翻
    bool ChangePage(bool backward);
@@ -1934,10 +1968,11 @@ index 27bfd63..67f35c9 100644
 +  DWORD ContextRequest();
 +  bool UpdateTextContext(DWORD token, const std::wstring& text);
 +  bool UpdateLearning(const std::wstring& text);
++  bool ManageLearning(const std::wstring& text, std::wstring& response);
    // 更新输入位置
    void UpdateInputPosition(RECT const& rc);
    // 输入窗口获得焦点
-@@ -181,6 +194,7 @@ inline std::wstring GetPipeName() {
+@@ -181,6 +197,7 @@ inline std::wstring GetPipeName() {
    pipe_name += getUsername();
    pipe_name += L"\\";
    pipe_name += WEASEL_IPC_PIPE_NAME;

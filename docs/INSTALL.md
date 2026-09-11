@@ -2,7 +2,7 @@
 
 支持 Windows 10/11 x64，包含 64 位与 32 位应用使用的 TSF 组件。
 
-双击 `install.cmd`，在 Windows 权限提示中允许注册输入法。安装完成后，用 `Win+空格` 选择 Gray-IME。程序目录位于 `C:\Program Files\Gray-IME\0.1.3`，默认输入法保持不变。程序未签名，这是本地试用构建。
+双击 `install.cmd`，在 Windows 权限提示中允许注册输入法。安装完成后，用 `Win+空格` 选择 Gray-IME。程序目录位于 `C:\Program Files\Gray-IME\0.1.4`，默认输入法保持不变。程序未签名，这是本地试用构建。
 
 升级成功后会将同一安装目录下、占用当前用户管道的旧版辅助进程切换为新版本，避免新设置页连到旧后台。设置窗口仍可保留；此前加载失败的页面重新进入后会重试读取。
 
@@ -36,6 +36,8 @@ Responses 请求使用 `instructions`、`input` 和 `max_output_tokens`，设置
 
 “导入与导出”页导出已经保存的连接、模型、生成参数，以及完整候选样式和当前配色。默认不含 API 密钥；主动勾选后才会把明文密钥写入导出文件。导入前显示服务地址、模型和密钥处理方式：文件未带密钥且服务地址相同时保留当前密钥，地址改变时清除原密钥，文件带密钥时替换。确认后保存并重新部署，不改词库和个人学习记录；万象模型文件单独下载。
 
+“个人词”页可按词语或拼音搜索个人导入词、自定义短语和本机学习记录。列表显示来源、排序词频和本机使用次数。修改排序词频后点击“应用词频”，下次输入时生效；手动调整不会改写真实使用次数，后续选词和撤销仍会增减词频。“恢复自动”移除手动调整，重新按使用次数排序。“清除学习”删除该词的本机使用记录和手动调整，保留导入词表里的词，以后再次使用时重新累计。本机次数不代表微软导入前的历史次数。
+
 个人设置、学习词库和可选模型保存在 `%APPDATA%\Gray-IME`。卸载可以使用 Windows 的“已安装的应用”，也可以执行 `install.cmd -Uninstall`；卸载会保留个人目录。屏幕语境和真实在线模型效果尚未包含在本版验证范围内。
 
 ## 微软拼音导入
@@ -43,7 +45,7 @@ Responses 请求使用 `instructions`、`input` 和 `max_output_tokens`，设置
 在 PowerShell 中运行，替换导出文件的实际路径：
 
 ```powershell
-$grayDirectory = "$env:ProgramFiles\Gray-IME\0.1.3"
+$grayDirectory = "$env:ProgramFiles\Gray-IME\0.1.4"
 & "$grayDirectory\gray-dict.exe" import 'C:\导出\ChsPinyinUDL.dat' 'C:\导出\UserDefinedPhrase.dat' 'C:\导出\custom_dictionary.txt'
 Start-Process -FilePath "$grayDirectory\GrayIMEDeployer.exe" -ArgumentList '/deploy' -WindowStyle Hidden -Wait
 & "$grayDirectory\gray-dict.exe" list

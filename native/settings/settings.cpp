@@ -13,16 +13,18 @@
 #include "../windows/dispatch.h"
 #include "../windows/platform.h"
 #include "transfer.h"
+#include "word_task.h"
 
 namespace {
 constexpr UINT kDispatch = WM_APP + 91;
 constexpr UINT kSettingsChanged = WM_APP + 4212;
 enum ControlID { Enable = 101, URL, Key, ClearKey, Model, Models, ModelsURL, Timeout, Tokens, Debounce, Context,
                  Effort, DisableThinking, Extra, Save, Close, Status,
-                 NavConnection = 201, NavGeneration, NavAdvanced, NavLocal, NavAppearance, NavTransfer,
+                 NavConnection = 201, NavGeneration, NavAdvanced, NavLocal, NavAppearance, NavTransfer, NavPersonal,
                  LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics, Associations,
                  PageSize = 401, FontPoint, LabelFontPoint, CommentFontPoint, Horizontal, Theme, DarkTheme, FontFace,
-                 ExportSettings = 501, ImportSettings, IncludeKey };
+                 ExportSettings = 501, ImportSettings, IncludeKey,
+                 WordSearch = 601, WordList, WordFrequency, WordSave, WordReset, WordClear, WordPrev, WordNext, WordRefresh, WordHeader };
 
 constexpr COLORREF Canvas = RGB(16,21,27), Sidebar = RGB(11,15,20), Field = RGB(23,31,40);
 constexpr COLORREF Border = RGB(42,54,66), Ink = RGB(229,235,242), Muted = RGB(134,151,168), Accent = RGB(116,210,164);
@@ -34,6 +36,7 @@ class SettingsWindow {
     dispatch_->Close();
     for (auto& task : tasks_) task->Cancel();
     tasks_.clear();
+    word_tasks_.clear();
     if (appearance_deploy_) CloseHandle(appearance_deploy_);
     DeleteObject(font_); DeleteObject(heading_); DeleteObject(hint_); DeleteObject(mono_);
     DeleteObject(background_); DeleteObject(field_); DeleteObject(sidebar_);
@@ -89,6 +92,7 @@ class SettingsWindow {
     Add(NavLocal, L"BUTTON", L"本地增强", BS_OWNERDRAW | WS_TABSTOP);
     Add(NavAppearance,L"BUTTON",L"候选与外观",BS_OWNERDRAW | WS_TABSTOP);
     Add(NavTransfer,L"BUTTON",L"导入与导出",BS_OWNERDRAW | WS_TABSTOP);
+    Add(NavPersonal,L"BUTTON",L"个人词",BS_OWNERDRAW | WS_TABSTOP);
     Add(Enable, L"BUTTON", L"启用在线模型辅助", BS_AUTOCHECKBOX | WS_TABSTOP);
     Label(25, L"本地输入持续可用", true);
     Label(3, L"服务地址"); Label(31, L"基础地址，或完整的 /chat/completions、/responses", true);
@@ -147,6 +151,22 @@ class SettingsWindow {
     Label(73,L"导入配置文件");
     Label(74,L"确认内容后替换设置并重新部署。词库和个人词频不受影响。",true);
     Add(ImportSettings,L"BUTTON",L"导入配置…",BS_OWNERDRAW | WS_TABSTOP);
+    Label(80,L"搜索词语或拼音",true);
+    Add(WordSearch,L"EDIT",L"",ES_AUTOHSCROLL | WS_TABSTOP); SendMessageW(controls_[WordSearch],EM_SETLIMITTEXT,128,0);
+    Add(WordRefresh,L"BUTTON",L"刷新",BS_OWNERDRAW | WS_TABSTOP);
+    Add(WordList,WC_LISTVIEWW,L"",LVS_REPORT | LVS_OWNERDRAWFIXED | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_TABSTOP);
+    ListView_SetExtendedListViewStyle(controls_[WordList],LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    ListView_SetBkColor(controls_[WordList],Field); ListView_SetTextBkColor(controls_[WordList],Field); ListView_SetTextColor(controls_[WordList],Ink);
+    SetWindowSubclass(ListView_GetHeader(controls_[WordList]),ControlProc,WordHeader,reinterpret_cast<DWORD_PTR>(this));
+    const wchar_t* columns[]={L"词语",L"来源",L"排序词频",L"本机次数"};
+    for (int i=0;i<4;++i) { LVCOLUMNW column{};column.mask=LVCF_TEXT | LVCF_WIDTH;column.pszText=const_cast<wchar_t*>(columns[i]);column.cx=S(130);ListView_InsertColumn(controls_[WordList],i,&column); }
+    Label(81,L"尚未读取个人词",true); Label(82,L"选择一个词，查看或修改词频。"); Label(83,L"",true);
+    Label(84,L"排序词频",true); Label(85,L"手动词频会随后续使用增减；真实使用次数单独保留。",true);
+    Add(WordFrequency,L"EDIT",L"",ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP); SendMessageW(controls_[WordFrequency],EM_SETLIMITTEXT,10,0);
+    Add(WordSave,L"BUTTON",L"应用词频",BS_OWNERDRAW | WS_TABSTOP);
+    Add(WordReset,L"BUTTON",L"恢复自动",BS_OWNERDRAW | WS_TABSTOP);
+    Add(WordClear,L"BUTTON",L"清除学习…",BS_OWNERDRAW | WS_TABSTOP);
+    Add(WordPrev,L"BUTTON",L"上一页",BS_OWNERDRAW | WS_TABSTOP); Add(WordNext,L"BUTTON",L"下一页",BS_OWNERDRAW | WS_TABSTOP);
     Add(Save, L"BUTTON", L"保存设置", BS_OWNERDRAW | WS_TABSTOP);
     Add(Close, L"BUTTON", L"关闭", BS_OWNERDRAW | WS_TABSTOP);
     Label(Status, L"正在读取设置…", true);
@@ -174,22 +194,23 @@ class SettingsWindow {
     int width = MulDiv(client.right, 96, static_cast<int>(dpi_)) - 250;
     int height = MulDiv(client.bottom, 96, static_cast<int>(dpi_));
     const int x = 214;
-    std::set<int> visible{1,2,20,21,22,Save,Close,Status,NavConnection,NavGeneration,NavAdvanced,NavLocal,NavAppearance,NavTransfer};
+    std::set<int> visible{1,2,20,21,22,Save,Close,Status,NavConnection,NavGeneration,NavAdvanced,NavLocal,NavAppearance,NavTransfer,NavPersonal};
     if (page_ < 4) { visible.insert(page_ == 3 ? LocalEnable : Enable); visible.insert(25); }
-    if (page_ == 5) visible.erase(Save);
+    if (page_ >= 5) visible.erase(Save);
     frames_.clear();
     if (page_ == 0) visible.insert({3,4,5,23,24,31,32,33,URL,Key,ClearKey,Model,Models});
     else if (page_ == 1) visible.insert({7,8,9,10,11,36,50,52,Timeout,Tokens,Debounce,Context,Effort,DisableThinking,Interval,Corrections,Diagnostics,Associations});
     else if (page_ == 2) visible.insert({6,12,13,34,37,ModelsURL,Extra});
     else if (page_ == 3) { visible.insert({40,41,42,43,44,45,46,LocalDownload}); if (download_active_) visible.insert(LocalCancel); }
     else if (page_ == 4) visible.insert({60,61,62,63,64,65,66,67,PageSize,FontPoint,LabelFontPoint,CommentFontPoint,Theme,DarkTheme,FontFace,Horizontal});
-    else visible.insert({70,71,72,73,74,IncludeKey,ExportSettings,ImportSettings});
+    else if (page_ == 5) visible.insert({70,71,72,73,74,IncludeKey,ExportSettings,ImportSettings});
+    else visible.insert({80,81,82,83,84,85,WordSearch,WordList,WordFrequency,WordSave,WordReset,WordClear,WordPrev,WordNext,WordRefresh});
     for (auto [id, control] : controls_) ShowWindow(control, visible.count(id) ? SW_SHOWNA : SW_HIDE);
-    const wchar_t* titles[] = {L"连接与模型", L"生成设置", L"高级参数", L"本地增强",L"候选与外观",L"导入与导出"};
-    const wchar_t* descriptions[] = {L"配置服务与模型，让输入更贴近当前语境。", L"调整响应节奏、文字语境与模型的思考方式。", L"为不同的服务配置独立地址和自定义请求参数。", L"为日常中文输入选择可选的离线语法模型。",L"调整候选数量、字号、排列方式和配色。",L"将当前配置保存为文件，或从文件恢复。"};
+    const wchar_t* titles[] = {L"连接与模型", L"生成设置", L"高级参数", L"本地增强",L"候选与外观",L"导入与导出",L"个人词"};
+    const wchar_t* descriptions[] = {L"配置服务与模型，让输入更贴近当前语境。", L"调整响应节奏、文字语境与模型的思考方式。", L"为不同的服务配置独立地址和自定义请求参数。", L"为日常中文输入选择可选的离线语法模型。",L"调整候选数量、字号、排列方式和配色。",L"将当前配置保存为文件，或从文件恢复。",L"管理个人导入词、自定义短语和本机学习记录。"};
     SetWindowTextW(controls_[20], titles[page_]); SetWindowTextW(controls_[2], descriptions[page_]);
     Place(1, 25, 28, 140, 40); Place(21, 26, 73, 140, 18); Place(22, 26, height-42, 140, 20);
-    for (int i = 0; i < 6; ++i) Place(NavConnection+i, 12, 142+i*52, 156, 44);
+    for (int i = 0; i < 7; ++i) Place(NavConnection+i, 12, 142+i*52, 156, 44);
     SetWindowTextW(controls_[Save],page_==4 ? L"保存并应用" : L"保存设置");
     EnableWindow(controls_[Save],!transfer_busy_ && !appearance_deploy_ && (page_!=4 || appearance_loaded_));
     for (int id : {ExportSettings,ImportSettings,IncludeKey}) EnableWindow(controls_[id],!transfer_busy_ && !appearance_deploy_ && view_.contains("options"));
@@ -220,10 +241,18 @@ class SettingsWindow {
       const int fields[]={PageSize,FontPoint,LabelFontPoint,CommentFontPoint,Theme,DarkTheme};
       for (int i=0;i<6;++i) {const int left=x+(i%2)*(column+24),top=173+(i/2)*83;Place(60+i,left,top,column,22);Box(fields[i],left,top+27,column);}
       Place(66,x,428,width,22);Box(FontFace,x,455,width);Place(Horizontal,x,519,width,26);Place(67,x,566,width,38);
-    } else {
+    } else if (page_ == 5) {
       Place(70,x,167,width,26); Place(71,x,207,width,42);
       Place(IncludeKey,x,267,width,26); Place(72,x,305,width,42); Place(ExportSettings,x,361,150,40);
       Place(73,x,443,width,26); Place(74,x,483,width,42); Place(ImportSettings,x,541,150,40);
+    } else {
+      Place(80,x,130,width,20); Box(WordSearch,x,160,width-100);Place(WordRefresh,x+width-88,160,88,40);
+      Place(WordList,x,210,width,176);
+      const int proportions[]={35,33,16,16}; for (int i=0;i<4;++i) ListView_SetColumnWidth(controls_[WordList],i,S((width-20)*proportions[i]/100));
+      Place(81,x,407,width-185,24); Place(WordPrev,x+width-172,398,80,34);Place(WordNext,x+width-80,398,80,34);
+      Place(82,x,442,width,24); Place(83,x,470,width,22); Place(84,x,496,118,18);
+      Box(WordFrequency,x,522,136);Place(WordSave,x+148,522,105,40);Place(WordReset,x+265,522,110,40);Place(WordClear,x+387,522,width-387,40);
+      Place(85,x,574,width,28); UpdateWordControls();
     }
     Place(Status, x, height-56, width-246, 38); Place(Close, x+width-222, height-58, 80, 38); Place(Save, x+width-130, height-58, 130, 38);
     InvalidateRect(hwnd_, nullptr, TRUE);
@@ -256,6 +285,11 @@ class SettingsWindow {
       ,{"local_model_not_installed",L"请先下载万象模型，再勾选启用并保存。"}
       ,{"local_model_release_changed",L"上游模型版本已变化，当前下载未通过版本检查。"}
       ,{"local_model_checksum_failed",L"模型文件校验失败，请重新下载。"}
+      ,{"word_engine_unavailable",L"输入引擎暂不可用，请稍后刷新个人词页。"}
+      ,{"word_directory_mismatch",L"设置窗口与输入引擎使用不同的个人目录，未执行修改。"}
+      ,{"word_not_found",L"该词的记录已变化，请刷新后重试。"}
+      ,{"invalid_word_frequency",L"排序词频需填写 0 到 1000000000 之间的整数。"}
+      ,{"word_save_failed",L"个人词记录保存失败，请重试。"}
     };
     auto found = messages.find(error);
     StatusText(found == messages.end() ? L"操作失败：" + gray::Wide(error) : found->second);
@@ -347,13 +381,15 @@ class SettingsWindow {
   void Command(int id, int notification) {
     if (loading_) return;
     try {
-      if (id >= NavConnection && id <= NavTransfer && notification == BN_CLICKED) {
+      if (id >= NavConnection && id <= NavPersonal && notification == BN_CLICKED) {
         page_ = id-NavConnection; Layout();
         if (page_==3) Submit({{"kind","local_model_status"}},[this](gray::Json response) { if (Good(response)) ApplyLocalModel(response.value("local_model",gray::Json::object())); });
         if (page_==4 && !appearance_loaded_) Submit({{"kind","appearance_get"}},[this](gray::Json response) { if (Good(response)) ApplyAppearance(response.at("appearance")); });
+        if (page_==6) ScheduleWordSearch(false);
         return;
       }
       if ((id == URL || id == Key || id == ModelsURL) && notification == EN_CHANGE) ++form_version_;
+      if (id == WordSearch && notification == EN_CHANGE) ScheduleWordSearch(true);
       if (id == Extra && notification == EN_CHANGE) SyncThinkingFromJSON();
       if (id == Effort && notification == CBN_SELCHANGE) {
         auto index = SendMessageW(controls_[Effort], CB_GETCURSEL, 0, 0);
@@ -373,7 +409,13 @@ class SettingsWindow {
       if (id == LocalCancel && download_task_) { download_task_->Cancel(); download_task_ = nullptr; download_active_ = false; StatusText(L"已取消下载。"); ApplyLocalModel(gray::Json::object()); Layout(); }
       if (id == ExportSettings) ExportConfiguration();
       if (id == ImportSettings) ImportConfiguration();
-      if (id == Save || id == IDOK) { if (page_==4) SaveAppearance(); else if (page_!=5) SaveSettings(); }
+      if (id == WordRefresh) ScheduleWordSearch(false);
+      if (id == WordPrev && !words_busy_) { words_offset_=std::max(0,words_offset_-50); QueryWords(); }
+      if (id == WordNext && !words_busy_) { words_offset_+=static_cast<int>(word_rows_.size()); QueryWords(); }
+      if (id == WordSave) ChangeWord(L"weight");
+      if (id == WordReset) ChangeWord(L"reset");
+      if (id == WordClear) ChangeWord(L"clear");
+      if (id == Save || id == IDOK) { if (page_==4) SaveAppearance(); else if (page_<5) SaveSettings(); else if (page_==6 && GetFocus()==controls_[WordFrequency]) ChangeWord(L"weight"); }
       if (id == Close || id == IDCANCEL) DestroyWindow(hwnd_);
     } catch (const std::exception&) { StatusText(L"字段格式有误，请检查数字和高级参数 JSON。"); }
   }
@@ -463,6 +505,82 @@ class SettingsWindow {
       });
     } catch (const std::exception& error) { StatusText(L"无法导入："+gray::Wide(error.what())); }
   }
+  void ScheduleWordSearch(bool changed) {
+    if (changed) words_offset_=0;
+    ++words_version_; words_due_=GetTickCount64()+250;
+    UpdateWordControls();
+  }
+  void UpdateWordControls() {
+    const bool selected=word_selection_>=0 && word_selection_<static_cast<int>(word_rows_.size());
+    const bool ready=selected && !words_busy_ && !words_due_;
+    for (int id : {WordFrequency,WordSave}) EnableWindow(controls_[id],ready);
+    EnableWindow(controls_[WordReset],ready && word_rows_[word_selection_].value("adjustment",0)!=0);
+    EnableWindow(controls_[WordClear],ready && (word_rows_[word_selection_].value("uses",0)>0 || word_rows_[word_selection_].value("adjustment",0)!=0));
+    EnableWindow(controls_[WordRefresh],!words_busy_);
+    EnableWindow(controls_[WordPrev],!words_busy_ && !words_due_ && words_offset_>0);
+    EnableWindow(controls_[WordNext],!words_busy_ && !words_due_ && words_offset_+static_cast<int>(word_rows_.size())<words_total_);
+    EnableWindow(controls_[WordSearch],!words_mutating_); EnableWindow(controls_[WordList],!words_mutating_);
+  }
+  void SelectWord() {
+    if (words_loading_) return;
+    word_selection_=ListView_GetNextItem(controls_[WordList],-1,LVNI_SELECTED);
+    if (word_selection_>=0 && word_selection_<static_cast<int>(word_rows_.size())) {
+      const auto& word=word_rows_[word_selection_];
+      selected_word_=word.at("text").get<std::string>();
+      Text(82,selected_word_); Text(83,"本机使用 "+std::to_string(word.at("uses").get<int>())+" 次 · "+word.at("source").get<std::string>()+(word.value("code","").empty() ? "" : " · "+word.at("code").get<std::string>()));
+      Text(WordFrequency,std::to_string(word.at("frequency").get<int>()));
+    } else { selected_word_.clear(); Text(82,"选择一个词，查看或修改词频。");Text(83,"");Text(WordFrequency,""); }
+    UpdateWordControls();
+  }
+  void ApplyWords(const gray::Json& response) {
+    words_loading_=true; word_rows_=response.at("rows"); words_total_=response.at("total");words_offset_=response.at("offset");
+    ListView_DeleteAllItems(controls_[WordList]); int selected=-1,index=0;
+    for (const auto& row : word_rows_) {
+      auto value=gray::Wide(row.at("text").get<std::string>());
+      LVITEMW item{}; item.mask=LVIF_TEXT;item.iItem=index;item.pszText=value.data();ListView_InsertItem(controls_[WordList],&item);
+      const std::string columns[]={row.at("source").get<std::string>(),std::to_string(row.at("frequency").get<int>()),std::to_string(row.at("uses").get<int>())};
+      for (int i=0;i<3;++i) { value=gray::Wide(columns[i]); ListView_SetItemText(controls_[WordList],index,i+1,value.data()); }
+      if (row.at("text")==selected_word_) selected=index;
+      ++index;
+    }
+    if (selected<0 && !word_rows_.empty()) selected=0;
+    if (selected>=0) ListView_SetItemState(controls_[WordList],selected,LVIS_SELECTED,LVIS_SELECTED);
+    words_loading_=false;SelectWord();
+    Text(81,words_total_ ? "第 "+std::to_string(words_offset_+1)+"–"+std::to_string(words_offset_+word_rows_.size())+" 项，共 "+std::to_string(words_total_)+" 项" : "没有匹配的个人词");
+    StatusText(words_notice_.empty() ? L"已读取当前输入引擎的个人词记录。" : words_notice_); words_notice_.clear();
+  }
+  void SubmitWords(std::wstring command,bool mutation) {
+    if (words_busy_) return;
+    words_busy_=true;words_mutating_=mutation;words_due_=0; const auto version=words_version_; auto dispatch=dispatch_;
+    UpdateWordControls(); StatusText(mutation ? L"正在更新个人词记录…" : L"正在搜索个人词…");
+    word_tasks_.push_back(std::make_unique<gray::WordTask>(directory_,std::move(command),[this,dispatch,version,mutation](gray::Json response) {
+      dispatch->Post([this,response=std::move(response),version,mutation] {
+        words_busy_=false;words_mutating_=false;
+        if (!mutation && version!=words_version_) { UpdateWordControls(); return; }
+        if (!Good(response)) { words_notice_.clear();UpdateWordControls(); return; }
+        if (mutation) { QueryWords(); return; }
+        ApplyWords(response);
+      });
+    }));
+  }
+  void QueryWords() {
+    SubmitWords(L"query\t"+std::to_wstring(words_offset_)+L"\t"+gray::Wide(Text(WordSearch)),false);
+  }
+  void ChangeWord(const std::wstring& action) {
+    if (words_busy_ || words_due_ || word_selection_<0 || selected_word_.empty()) return;
+    int frequency=0;
+    if (action==L"weight") { frequency=Number(WordFrequency); if (frequency<0 || frequency>1000000000) { Good({{"error","invalid_word_frequency"}}); return; } }
+    if (action==L"clear") {
+      const auto question=L"清除“"+gray::Wide(selected_word_)+L"”的本机学习记录和手动词频？\n\n导入词表中的词会保留。以后再次使用时，会重新累计。";
+      if (MessageBoxW(hwnd_,question.c_str(),L"清除学习记录",MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2)!=IDYES) return;
+    }
+    words_notice_=action==L"clear" ? L"本机学习已清除，导入词表保留。" : action==L"reset" ? L"已恢复按本机使用次数排序。" : L"排序词频已更新，下次输入时生效。";
+    SubmitWords(action+L"\t"+std::to_wstring(frequency)+L"\t"+gray::Wide(selected_word_),true);
+  }
+  void PollWords() {
+    word_tasks_.erase(std::remove_if(word_tasks_.begin(),word_tasks_.end(),[](auto& task) { return task->Done(); }),word_tasks_.end());
+    if (page_==6 && words_due_ && GetTickCount64()>=words_due_ && !words_busy_) QueryWords();
+  }
   void ApplyLocalModel(const gray::Json& value) {
     local_info_ = value;
     const bool ready = value.value("installed",false);
@@ -489,6 +607,19 @@ class SettingsWindow {
     download_task_ = tasks_.back().get();
   }
   void DrawButton(DRAWITEMSTRUCT* item) {
+    if (item->CtlType==ODT_LISTVIEW && item->CtlID==WordList) {
+      if (item->itemID>=word_rows_.size()) return;
+      const bool selected=!!(item->itemState & ODS_SELECTED);
+      Fill(item->hDC,item->rcItem,selected ? RGB(30,49,55) : Field);
+      const auto& row=word_rows_[item->itemID];
+      const std::string values[]={row.at("text").get<std::string>(),row.at("source").get<std::string>(),std::to_string(row.at("frequency").get<int>()),std::to_string(row.at("uses").get<int>())};
+      int left=item->rcItem.left;
+      for (int i=0;i<4;++i) {
+        RECT area=item->rcItem;area.left=left+S(8);left+=ListView_GetColumnWidth(controls_[WordList],i);area.right=left-S(6);
+        PaintText(item->hDC,area,gray::Wide(values[i]).c_str(),selected ? Accent : Ink,font_);
+      }
+      return;
+    }
     if (item->CtlType == ODT_COMBOBOX) {
       const bool selected = !!(item->itemState & ODS_SELECTED);
       Fill(item->hDC, item->rcItem, selected ? RGB(35,59,54) : Field);
@@ -502,7 +633,7 @@ class SettingsWindow {
       }
       return;
     }
-    const bool tab = item->CtlID >= NavConnection && item->CtlID <= NavTransfer;
+    const bool tab = item->CtlID >= NavConnection && item->CtlID <= NavPersonal;
     const bool selected = tab && static_cast<int>(item->CtlID)-NavConnection == page_;
     const bool primary = item->CtlID == Save;
     const bool disabled = !!(item->itemState & ODS_DISABLED);
@@ -563,6 +694,14 @@ class SettingsWindow {
   }
   static LRESULT CALLBACK ControlProc(HWND control, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR reference) {
     auto self = reinterpret_cast<SettingsWindow*>(reference);
+    if (message==WM_PAINT && id==WordHeader) {
+      PAINTSTRUCT paint{};auto dc=BeginPaint(control,&paint);RECT area{};GetClientRect(control,&area);self->Fill(dc,area,Sidebar);
+      for (int index=0;index<Header_GetItemCount(control);++index) {
+        wchar_t label[64]{};HDITEMW item{};item.mask=HDI_TEXT;item.pszText=label;item.cchTextMax=64;Header_GetItem(control,index,&item);
+        RECT cell{};Header_GetItemRect(control,index,&cell);cell.left+=self->S(8);cell.right-=self->S(6);self->PaintText(dc,cell,label,Muted,self->hint_);
+      }
+      EndPaint(control,&paint);return 0;
+    }
     if (message == WM_NCDESTROY) { RemoveWindowSubclass(control, ControlProc, id); return DefSubclassProc(control,message,wparam,lparam); }
     if (message == WM_MOUSEMOVE) {
       if (self->hovered_ != static_cast<int>(id)) { self->hovered_ = static_cast<int>(id); InvalidateRect(control,nullptr,FALSE); }
@@ -598,12 +737,17 @@ class SettingsWindow {
     switch (message) {
       case WM_CREATE: self->CreateControls(); return 0;
       case WM_COMMAND: self->Command(LOWORD(wparam), HIWORD(wparam)); return 0;
+      case WM_NOTIFY: {
+        auto notification=reinterpret_cast<NMHDR*>(lparam);
+        if (notification->idFrom==WordList && notification->code==LVN_ITEMCHANGED) self->SelectWord();
+        break;
+      }
       case kDispatch: self->dispatch_->Drain(); return 0;
-      case WM_TIMER: self->tasks_.erase(std::remove_if(self->tasks_.begin(), self->tasks_.end(), [](auto& task) { return task->Done(); }), self->tasks_.end()); self->PollAppearanceDeployment(); return 0;
+      case WM_TIMER: self->tasks_.erase(std::remove_if(self->tasks_.begin(), self->tasks_.end(), [](auto& task) { return task->Done(); }), self->tasks_.end()); self->PollAppearanceDeployment(); self->PollWords(); return 0;
       case WM_SIZE: self->Layout(); return 0;
       case WM_GETMINMAXINFO: { auto limits = reinterpret_cast<MINMAXINFO*>(lparam); limits->ptMinTrackSize = {self->S(840),self->S(700)}; return 0; }
       case WM_PAINT: { PAINTSTRUCT paint{}; auto dc = BeginPaint(window,&paint); self->PaintSurface(dc); EndPaint(window,&paint); return 0; }
-      case WM_MEASUREITEM: { auto item = reinterpret_cast<MEASUREITEMSTRUCT*>(lparam); item->itemHeight = self->S(30); return TRUE; }
+      case WM_MEASUREITEM: { auto item = reinterpret_cast<MEASUREITEMSTRUCT*>(lparam); item->itemHeight = self->S(item->CtlID==WordList ? 26 : 30); return TRUE; }
       case WM_DRAWITEM: self->DrawButton(reinterpret_cast<DRAWITEMSTRUCT*>(lparam)); return TRUE;
       case WM_ERASEBKGND: self->PaintSurface(reinterpret_cast<HDC>(wparam)); return 1;
       case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: case WM_CTLCOLORBTN: {
@@ -639,13 +783,20 @@ class SettingsWindow {
   std::wstring pipe_;
   std::shared_ptr<gray::DispatchQueue> dispatch_;
   std::vector<std::unique_ptr<gray::AssistTask>> tasks_;
+  std::vector<std::unique_ptr<gray::WordTask>> word_tasks_;
+  gray::Json word_rows_=gray::Json::array();
+  std::string selected_word_;
+  std::wstring words_notice_;
+  int word_selection_=-1,words_offset_=0,words_total_=0;
+  bool words_loading_=false,words_busy_=false,words_mutating_=false;
+  uint64_t words_version_=0,words_due_=0;
 };
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES}; InitCommonControlsEx(&controls);
+  INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES}; InitCommonControlsEx(&controls);
   int result = 1;
   try {
     auto directory = gray::UserDirectory(); auto pipe = gray::AssistPipeName();

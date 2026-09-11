@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <commctrl.h>
 #include <gdiplus.h>
 #include <WeaselIPC.h>
 #include <ResponseParser.h>
@@ -6,6 +7,7 @@
 #include "windows/platform.h"
 #include "windows/tsf_probe.h"
 #include "windows/text_context.h"
+#include "settings/word_task.h"
 #include <chrono>
 #include <fstream>
 #include <future>
@@ -253,6 +255,45 @@ void CheckEnhancement(Input& input, const std::filesystem::path& package,
   }
   report["status"]="ok"; report["scope"]="enhancement";
 }
+
+void CheckPersonal(Input& input,const std::filesystem::path& package,const std::filesystem::path& data,const std::wstring& desktop,Json& report) {
+  Child settings;Launch(package/L"gray-settings.exe",L"--data-dir "+gray::QuoteArgument(data.wstring())+L" --pipe "+gray::QuoteArgument(gray::AssistPipeName()),desktop,settings);
+  HWND window=nullptr;const auto ready=GetTickCount64()+8000;
+  while (!window && GetTickCount64()<ready) { window=FindWindowW(L"GrayIMESettingsWindow",nullptr);Sleep(25); }
+  Require(window!=nullptr,"personal_settings_missing");
+  const auto field=[window](int id) {return GetDlgItem(window,id);};
+  const auto text=[&field](int id) { wchar_t value[2048]{};SendMessageW(field(id),WM_GETTEXT,2048,reinterpret_cast<LPARAM>(value));return std::wstring(value); };
+  const auto wait=[&](const std::function<bool()>& check) {const auto deadline=GetTickCount64()+6000;while (GetTickCount64()<deadline) {if (check()) return;Sleep(25);}throw std::runtime_error("personal_ui_timeout: "+gray::UTF8(text(117)));};
+  const auto click=[window,&field](int id) {SendMessageW(window,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(field(id)));};
+  const auto query=[&](const std::wstring& search,const std::wstring& expected) {SendMessageW(field(601),WM_SETTEXT,0,reinterpret_cast<LPARAM>(search.c_str()));wait([&] {return text(82)==expected && IsWindowEnabled(field(604));});};
+  wait([&] {return text(108)!=L"";}); click(207);
+  wait([&] {return SendMessageW(field(602),LVM_GETITEMCOUNT,0,0)==50 && IsWindowEnabled(field(608));});
+  click(608);wait([&] {return text(81).find(L"第 51")!=std::wstring::npos;});
+  query(L"huisetiankong",L"灰色天空");
+  query(L"刘氏",L"刘氏");
+  SendMessageW(field(603),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"700"));click(604);
+  wait([&] {return IsWindowEnabled(field(605)) && text(603)==L"700";});
+  input.Clear();input.Type("liushi");Require(input.context.cinfo.candies[0].str==L"刘氏","personal_ui_weight_not_applied");
+  input.Key(' ');Require(input.commit==L"刘氏","personal_ui_commit_wrong");
+  click(609);wait([&] {return text(603)==L"701" && text(83).find(L"本机使用 1 次")!=std::wstring::npos;});
+  ShowWindow(window,SW_SHOWNOACTIVATE); UpdateWindow(window); Sleep(100);
+  CaptureWindow(window,data/L"settings-personal.png");
+  click(605);wait([&] {return text(603)==L"1" && !IsWindowEnabled(field(605));});
+  PostMessageW(window,WM_COMMAND,MAKEWPARAM(606,BN_CLICKED),reinterpret_cast<LPARAM>(field(606)));
+  HWND confirmation=nullptr;wait([&] {confirmation=FindWindowW(L"#32770",L"清除学习记录");return confirmation!=nullptr;});
+  SendMessageW(confirmation,WM_COMMAND,IDYES,0);
+  wait([&] {return text(603)==L"0" && text(83).find(L"本机使用 0 次")!=std::wstring::npos && !IsWindowEnabled(field(606));});
+  auto cleared=gray::ManageWords(data,L"query\t0\t刘氏");Require(cleared["total"]==1 && cleared["rows"][0]["uses"]==0,"personal_ui_clear_removed_import");
+  const auto token=L"personal-probe-"+std::to_wstring(GetCurrentProcessId());
+  Require(input.client.UpdateLearning(L"commit\t"+token+L"\t误学测试词"),"personal_bad_word_fixture_failed");
+  query(L"误学测试词",L"误学测试词");
+  PostMessageW(window,WM_COMMAND,MAKEWPARAM(606,BN_CLICKED),reinterpret_cast<LPARAM>(field(606)));
+  confirmation=nullptr;wait([&] {confirmation=FindWindowW(L"#32770",L"清除学习记录");return confirmation!=nullptr;});SendMessageW(confirmation,WM_COMMAND,IDYES,0);
+  wait([&] {return text(81)==L"没有匹配的个人词";});
+  report["checks"].push_back({{"check","personal_words_ui_search_pagination_frequency_counts_and_clear"},{"frequency_after_manual_edit",700},{"frequency_after_use",701},{"actual_uses",1},{"import_preserved_after_clear",true}});
+  PostMessageW(window,WM_CLOSE,0,0);Require(WaitForSingleObject(settings.process.hProcess,4000)==WAIT_OBJECT_0,"personal_settings_close_failed");
+  report["status"]="ok";report["scope"]="personal";
+}
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -263,6 +304,12 @@ int wmain(int argc, wchar_t** argv) {
   const std::string endpoint = gray::UTF8(argv[3]);
   Json report = {{"fixture",true},{"checks",Json::array()}};
   std::filesystem::create_directories(data);
+  if (argc==5 && std::wstring(argv[4])==L"--personal-only") {
+    std::ofstream words(data/L"gray_user_words.dict.yaml",std::ios::binary);
+    words<<"---\nname: gray_user_words\nversion: 'personal-fixture'\n...\n刘氏\tliu shi\n灰色天空\thui se tian kong\n";
+    for (int i=0;i<60;++i) words<<"分页测试"<<i<<"\tfen ye ce shi\n";
+    std::ofstream(data/L"gray_user_phrases.txt",std::ios::binary)<<"流失\tliushi\t1\n";
+  }
   const auto desktop_name = L"GrayIME-QA-" + std::to_wstring(GetCurrentProcessId());
   HDESK previous_desktop = GetThreadDesktop(GetCurrentThreadId());
   HDESK desktop = CreateDesktopW(desktop_name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
@@ -290,7 +337,10 @@ int wmain(int argc, wchar_t** argv) {
     const bool tsf_only = argc == 5 && std::wstring(argv[4]) == L"--tsf-only";
     const bool emoji_only = argc == 5 && std::wstring(argv[4]) == L"--emoji-only";
     const bool enhancement_only = argc == 5 && std::wstring(argv[4]) == L"--enhancement-only";
-    if (enhancement_only) {
+    const bool personal_only = argc == 5 && std::wstring(argv[4]) == L"--personal-only";
+    if (personal_only) {
+      CheckPersonal(input,package,data,desktop_name,report);code=0;
+    } else if (enhancement_only) {
       CheckEnhancement(input,package,data,desktop_name,endpoint,report);
       code=0;
     } else {

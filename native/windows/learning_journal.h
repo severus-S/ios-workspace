@@ -25,6 +25,16 @@ class LearningJournal {
     char value[32]{}; api_->get_property(session_,"gray_learning_count",value,sizeof(value));
     return std::stoi(value);
   }
+  std::wstring Manage(const std::wstring& command) {
+    if (command.size()>1024 || command.find_first_of(L"\r\n")!=std::wstring::npos) return L"{\"status\":\"error\",\"error\":\"invalid_word_request\"}";
+    api_->set_property(session_,"gray_word_result","");
+    api_->set_property(session_,"gray_word_command","");
+    const auto payload=UTF8(command);
+    api_->set_property(session_,"gray_word_command",payload.c_str());
+    char result[65536]{};
+    api_->get_property(session_,"gray_word_result",result,sizeof(result));
+    return Wide(result);
+  }
   bool Apply(const std::wstring& command) {
     if (command.size()>1024 || command.find_first_of(L"\r\n")!=std::wstring::npos) return false;
     api_->set_property(session_,"gray_learning_result","");
