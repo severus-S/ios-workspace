@@ -65,3 +65,7 @@ Apple Mobile Device Service 已运行；Apple iPhone USB 枚举状态 OK/问题�
 
 2026-11-02 20:22 复测：用户截图证实 iTunes 与 Sideloadly 已识别 USB 手机；后台 Apple USB 复合设备和通信接口为 Apple 538.0.0.0 / oem8.inf，状态 OK/问题码 0。USB 识别环节通过。
 MyFirstApp 1.0.0 (3) IPA 再校验通过。签名安装、首次启动、持久化、Wi-Fi 和后台续签仍待验证；上方历史“未检测到服务/设备”记录是此前状态。
+
+后续用户完成 Apple 2FA，并提供 Sideloadly Done / 100% 截图：USB 签名安装在工具层面报告成功，手机运行仍待确认。
+成功时所用账号与原失败账号不同，未保存邮箱；当前证据不能证明原账号 -22406 已解决，也不能单独证明模式切换的因果。
+下一步手机信任开发者/开发者模式按实际提示处理，启动 MyFirstApp 检查 1.0.0 (3)、计数/便签及结束进程重开；再配置 Wi-Fi 同步与确认 Daemon 登记。

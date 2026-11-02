@@ -69,3 +69,5 @@ Windows Update 只读 COM 扫描成功（ResultCode=2），返回适用但未下
 
 用户随后提供 v0.72 设置截图：Anisette Authentication 当前 Auto，可选 Local、Fake2 Anisette、Fake Anisette、Remote；Signing Mode 为 Apple ID Sideload。
 官方 changelog v0.71.0 确认 Windows 支持 Fake Anisette，且 iTunes Anisette 优先。下一步让用户手动选 Fake Anisette（保持 Apple ID Sideload），确认后仅做一次登录对比测试；不是已验证修复，不据此卸载 iCloud或切换未知收费服务。
+
+后续结果：用户进入 2FA 并最终提供 Done / 100% 截图，但成功截图使用的账号与最初失败账号不同。只能记录最终账号已完成认证并工具报告安装成功，不能将原账号错误标为已修复或把成功归因于单一设置。
