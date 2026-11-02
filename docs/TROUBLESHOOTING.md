@@ -111,3 +111,7 @@ AppleMobileDeviceService 进程启动于 20:05，早于 Bonjour 安装；下一�
 依据 Go net/http ProxyFromEnvironment 官方说明，标准代理路径读取 HTTP_PROXY/HTTPS_PROXY/NO_PROXY：https://pkg.go.dev/net/http#ProxyFromEnvironment 。错误文本符合 Go HTTP 客户端，但 Sideloadly 是否在此路径采用默认代理实现仍以实测为准。
 
 用户实测该启动器可正常打开主界面；仍无设备是既有无线自动登记问题，不应继续围绕官网 TLS 重试。Bonjour 升级到 3.1.0.1 亦未解决。下一步在 USB 正常连接时确认并尝试 Sideloadly 自带 re-pair 入口（官方 changelog v0.23.0），记录工具提示/修复结果，不用未确认的图标含义直接操作。
+
+原生 Re-Pair 已执行，工具显示 Pairing repaired，但用户实测拔线仍失败。日志检查出现新的时序证据：AMDS 启动 21:50:11，新版 Bonjour Service started 为 21:51:32，AMDS 尚未在新服务启动后重新加载。
+之前 Bonjour ERROR read_msg errno 10054 发生在组件切换前，不能直接当作持续故障根因；21:37 DNSServiceResolve 活跃过两分钟的日志也可能来自诊断/客户端，不能据此断定网络不通。
+下一步针对版本切换顺序重新启动一次 AMDS，记录新的进程时间及 USB/Network 列表结果，不重复卸载安装或清理 App。

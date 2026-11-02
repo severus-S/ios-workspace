@@ -59,6 +59,9 @@ TCP 诊断自动获取记录与显式传入记录曾出现不同验证结果，�
 后续该组件已安装并运行，仍无无线设备，因此升级 Bonjour 的试验未解决问题。
 启动器更新 TLS 超时由进程级代理启动后恢复（用户确认能打开），与无线自动枚举应独立记录。
 下一步：官方 changelog v0.23.0 明确提供 USB re-pair 功能；让用户插回 USB、确认主界面链条按钮工具提示是否为 Repair pairing / Wi-Fi 配对修复，再执行其原生流程。该功能当前尚未测试；可能需再次确认电脑信任，不能把它等同于已完成的协议会话验证。
+用户随后通过截图确认链条提示为 Re-Pair，并执行后收到 Pairing repaired 提示，但拔线仍不见设备。原生重配试验未解决，不将提示中的 should be available 当作成功证据。
+进一步日志确认：Apple Mobile Device Service 进程启动于 21:50:11，Bonjour 3.1 服务在 21:51:32 才完成启动，且有明确 Service started 事件。此前服务重启发生在新版 Bonjour 启动之前。
+下一步仅重新加载 Apple Mobile Device Service 并核验其启动晚于 Bonjour，再拔线复测；这是新的版本切换时序验证，不重装软件、不删除配对或 App 数据。
 若仍失败，保留 USB 签名/续签恢复路径，继续调查 Apple 软件自动登记，不以临时直连诊断冒充 Sideloadly 无线安装能力。
 
 技术来源：
