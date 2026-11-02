@@ -2,6 +2,8 @@
 
 日期：2026-11-02（Asia/Singapore）。本页必须随实际验证更新。
 
+最新结论：云端未签名构建、Windows 下载校验、USB 签名安装、iPhone 18 Pro / iOS 27.2 启动、计数/便签持久化、Daemon 登记及 USB 手动刷新均已通过对应验收。无线自动发现仍未解决，自然后台续签尚未验证。下方按时间记录的“当时待验证”不代表最新状态。
+
 ## 已执行并通过
 
 | 项目 | 命令/证据 | 范围 |
@@ -32,13 +34,12 @@ SHA256：`b4ad77ff7fdd0171862df5bd0be0053ecc71c71a0b20a665f7f33691a2e3f886`。
 ## 当前阻塞和未验证
 
 - GitHub CLI 已登录 severus-S。本人已授权创建私有仓库 severus-S/ios-workspace 并首次构建；本人确认免费额度和超额阻断预算（代理未读取账单）。
-- macOS 编译到 Windows 下载已通过；iPhone 18 Pro/iOS 27.2 的实际运行兼容仍待真机验证。
-- 本机未检测到 Bonjour/Apple Mobile Device 服务；Sideloadly 安装状态尚未由 GUI 确认。
-- 已下载官网 Sideloadly x64 安装器至 `.tools/installers`，MZ 文件头存在；Authenticode 为 NotSigned，因此没有验证发布者身份，也没有执行安装器。
-- 未安装 Apple 组件、未 USB 配对、未签名安装，未验证 iPhone 18 Pro/iOS 27.2 兼容性。
-- Swift 源码已真实编译；界面、持久化、覆盖升级保留数据和 Wi-Fi 侧载尚未真机验证。
-- 未检查/修改 OpenWrt；同 LAN、隔离设置和 mDNS 需实网检查。
-- Daemon 自动续签尚未验证；需要跨初始到期周期的真实日志和运行证据。
+- 云端构建至 USB 签名安装、真机启动与持久化已通过；升级新构建并覆盖保留旧数据尚未验证（同版本刷新保留数据已通过）。
+- Apple USB 538 x64 驱动和 Apple 服务正常；Bonjour 已升到 3.1.0.1，Sideloadly 当前截图版本 v0.72。
+- 更新检查超时已通过进程级代理启动器恢复进入主界面；不代表所有后续网络请求均已验证。
+- 无线层的 mDNS 发现、地址解析、独立 Wi-Fi 信任认证已通过；iTunes/Sideloadly 自动无线登记仍失败。已尝试的方法与无效结果见 WIFI_DIAGNOSIS.md，不能声称已解决。
+- 未修改 OpenWrt、防火墙或全局代理；家庭 SSID 私有地址曾临时关闭测试但无效，已建议恢复原设置。
+- Daemon 已登记 MyFirstApp、界面自启动选项已勾选，USB Refresh All Manually 提示成功且数据保留；临近到期无人值守刷新、重启自启动实际行为、精确到期时间前移和跨原到期日运行仍待验证。
 
 ## 后续验收填写（无证据保持待验证）
 
