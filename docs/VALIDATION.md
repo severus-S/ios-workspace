@@ -62,3 +62,6 @@ SHA256：`b4ad77ff7fdd0171862df5bd0be0053ecc71c71a0b20a665f7f33691a2e3f886`。
 
 后续用户完成软件安装/插线并确认信任：检测到 iTunes 12.13.12.3、Apple Mobile Device Support 20.0.1.47、Sideloadly 运行进程（用户截图版本 v0.72）。
 Apple Mobile Device Service 已运行；Apple iPhone USB 枚举状态 OK/问题码 0，当前驱动 wpdmtp.inf（Microsoft）。两应用仍未识别设备，配对可用性、签名安装和续签仍待验证。
+
+2026-11-02 20:22 复测：用户截图证实 iTunes 与 Sideloadly 已识别 USB 手机；后台 Apple USB 复合设备和通信接口为 Apple 538.0.0.0 / oem8.inf，状态 OK/问题码 0。USB 识别环节通过。
+MyFirstApp 1.0.0 (3) IPA 再校验通过。签名安装、首次启动、持久化、Wi-Fi 和后台续签仍待验证；上方历史“未检测到服务/设备”记录是此前状态。

@@ -24,4 +24,10 @@
 5. 如要求重启则重启；重新插线并打开 iTunes/Sideloadly。
 6. 运行 `pwsh -File scripts/diagnose-device.ps1`，核对实际驱动及两个软件设备列表。
 
-本次只完成下载、架构/硬件匹配和目录签名检查，尚未安装此驱动，也未证实能解决全部识别问题。
+## 用户安装后的实测结果
+
+2026-11-02 20:22（Asia/Singapore）：用户按本地驱动方式安装后，提供截图确认 iTunes 和 Sideloadly 均显示手机。
+后台复查 Apple Mobile Device USB Composite Device 与 Apple Mobile Device USB Device 均绑定 Apple 538.0.0.0（oem8.inf），状态 OK、问题码 0；Apple 服务运行。
+MTP 子接口仍使用微软 wpdmtp.inf，这是复合设备中的独立接口，不再是之前仅出现 MTP 的状态。
+另有 AppleUSBEthernet 子接口代码 28；当前 USB 设备管理已恢复，本流程不使用 USB 网络共享，未为它额外安装驱动。
+结论：本机 USB 识别故障已解决；App 签名/安装/运行和 Wi-Fi 续签仍需单独验收。
