@@ -77,3 +77,6 @@ MyFirstApp 1.0.0 (3) IPA 再校验通过。签名安装、首次启动、持久�
 这不代表覆盖更新保留数据已通过；Wi-Fi 发现、Daemon 登记/实际刷新及自然后台续签仍需验证。
 
 用户无线复测报告拔线后设备消失。后台确认 Daemon/iTunes/Sideloadly 与 Apple 服务运行、Bonjour 未安装；Apple 官方 Bonjour 安装包已下载并核签，Bonjour64.msi 已提取，待用户安装和复测。无线及续签验收保持未通过。
+
+后续 Bonjour 已安装，服务 Running/Automatic；用户确认手机 192.168.1.229，Wi-Fi 同步已勾选应用。电脑 192.168.1.207/24 实际收到手机 _apple-mobdev2._tcp.local 广播回复，TCP 62078 可连接；这只验证发现报文路径与 TCP 连通，不验证应用层配对。
+当时 iTunes/Sideloadly 主程序未运行，仅 Daemon 和 mDNSResponder 在运行，待用户重新打开两主程序后复测无线设备列表。无线刷新和自然续签仍待验证。

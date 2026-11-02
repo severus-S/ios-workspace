@@ -81,3 +81,8 @@ Windows Update 只读 COM 扫描成功（ResultCode=2），返回适用但未下
 只用 tar 提取 Bonjour64.msi 到 `.tools/apple-packages/Bonjour64.msi`，供用户手动安装 Bonjour 服务；不安装打印向导或 AppleSoftwareUpdate。
 这是 Apple 仍提供的旧独立包，Windows 11 本机兼容和是否解决无线问题尚待安装后复测，不能保证。
 安装后重启 iTunes/Sideloadly，USB 再确认 Wi-Fi 同步已应用，保持手机同 LAN 且亮屏，再拔线。若仍不可见，继续查实际子网、Public 防火墙策略、mDNS 和 OpenWrt 隔离，不先关闭防火墙。
+
+用户安装 Bonjour 后仍反馈无线不见。复查 Bonjour Service 为 Running/Automatic，mDNSResponder 运行；Bonjour Public 入站 Allow 规则存在。
+用户确认手机 IPv4 192.168.1.229，Wi-Fi 同步仍勾选并应用；电脑 192.168.1.207/24。
+新增只读 `scripts/diagnose-wifi.py --local-ip 192.168.1.207`，实际收到手机 _apple-mobdev2._tcp.local 的 PTR/TXT/SRV 报文；另测手机 TCP 62078 可连接。证据说明对应局域网发现报文和该端口连接可达，不证明无线配对或续签成功。
+此时重复两次进程检查均仅有 mDNSResponder 和 sideloadlydaemon，未见 iTunes/Sideloadly 主程序；下一步由用户打开 iTunes 等待设备发现，再打开 Sideloadly，分别核对设备列表。不据此关闭防火墙或改路由器。
