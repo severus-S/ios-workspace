@@ -44,3 +44,6 @@ deploy-ios.ps1 已用真实 IPA 执行校验并输出指引；手机签名/安�
 用户安装软件并 USB 连接后，两应用仍无设备。后台证实 Apple iPhone 已枚举，Apple 服务运行，但当前绑定微软 MTP 驱动；用户已完成信任。
 新增只读 diagnose-device.ps1，记录排查证据到 TROUBLESHOOTING.md。驱动修复及真实安装尚未完成，不把 USB 枚举记为安装通过。
 Windows Update 只读扫描找到待安装 Apple USBDevice 538.0.0.0 和 552.0.0.0；告知用户通过更新界面安装，尚未执行驱动安装。
+
+用户要求其他更新方式。已从微软官方更新目录下载并解包 AMD64/x64 538.0.0.0，核对实际硬件 ID 及有效 Microsoft WHCP 目录签名。
+目录查证发现 552 包为 ARM64，修正此前“扫描项都适用”的表述；新增 APPLE_USB_DRIVER.md，提供设备管理器本地安装路径，尚待用户执行安装及复测。

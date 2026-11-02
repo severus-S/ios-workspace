@@ -53,3 +53,5 @@ Apple Mobile Device Service 正在运行；已安装 iTunes 12.13.12.3 和 Apple
 所有设备管理器/安装界面操作由用户执行；更新后重新插线，并以 iTunes/Sideloadly 真实显示设备复测。
 Windows Update 只读 COM 扫描成功（ResultCode=2），返回适用但未下载的 `Apple, Inc. - USBDevice - 538.0.0.0` 和 `Apple, Inc. USBDevice Driver Update (552.0.0.0)`。
 下一步由用户在 Windows 更新 → 高级选项 → 可选更新中检查 Apple 驱动并安装；没有在后台安装更新。安装后需重查实际绑定驱动并复测两应用，不能把扫描到更新当作修复成功。
+
+后续用户选择不通过该页面更新，已准备微软官方 x64 独立驱动包，见 APPLE_USB_DRIVER.md。单独核对后发现 552 是 ARM64，当前 x64 选用匹配硬件 ID 的 538；不要仅按版本号或扫描返回列表判断架构适用。
