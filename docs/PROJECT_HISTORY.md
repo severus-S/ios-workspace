@@ -86,3 +86,6 @@ Apple secure 下载旧包 EOF/超时，改用 Apple 官方 appldnld 同路径并
 仅提取 Bonjour64.msi，确认 Bonjour 3.1.0.1 / Apple 签名 Valid；新增 BONJOUR_COMPONENT.md，交由用户单独升级该服务并复测。未执行安装，未运行旧 iTunes 安装器。
 
 后续后台确认用户已安装 Bonjour 3.1.0.1，服务运行、路径为 Program Files/Bonjour。用户遇到 Sideloadly 更新元数据 TLS 超时；本机 curl 同 URL 返回 HTTP 200，暂不能认定持续网络故障或与无线识别问题同因。
+
+更新检查仍失败后做连接对比：显式代理与 IPv4 直连可用，普通双栈直连超时；Codex 的代理环境与 Explorer 常规启动环境有差异。
+新增 Start-Sideloadly-Proxy.cmd，仅给本次子进程配置已验证代理和局域网 bypass；未全局更改代理或 TLS。用户自行启动后验证，尚未声称解决更新检查或无线枚举问题。

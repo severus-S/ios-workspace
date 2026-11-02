@@ -103,3 +103,9 @@ AppleMobileDeviceService 进程启动于 20:05，早于 Bonjour 安装；下一�
 用户截图：GET https://sideloadly.io/release/windows-amd64.json 的 net/http TLS handshake timeout。这是软件更新检查失败，不是 IPA 签名/安装错误，也不能据此判断 Bonjour 安装失败。
 同轮本机 curl 复测该 URL 返回 HTTP 200，TLS 约 1.35 秒，说明此时该命令路径可达；不证明应用采用相同代理路径或不会再次超时。
 建议先关闭超时提示/退出启动程序后重开一次观察，不批量改代理、不关闭 TLS 验证、不因该提示重装 Apple 驱动。若持续出现，再分别检查应用与命令实际使用的代理路径。
+
+用户重开仍失败后的实测：Codex 命令进程有 HTTP(S)/ALL_PROXY=127.0.0.1:7897，而 User/Machine 环境中无这些变量；WinINET 系统代理开启同端口，WinHTTP 为 Direct。
+显式 HTTP 代理返回 HTTP 200（约 0.98 秒），强制 IPv4 直连返回 200（约 0.88 秒），普通双栈直连在 6 秒连接期限内超时。不能因命令成功就认定 GUI 使用同一路径，也不能仅此认定所有 IPv6/TLS 都故障。
+准备根目录 Start-Sideloadly-Proxy.cmd：只为用户启动的 Sideloadly 子进程设置代理环境变量，NO_PROXY 包含本机/私网/局域网域名；不修改注册表、全局环境或 TLS 验证。--check 模式只核对路径与显示配置，不启动应用。
+代理端口 7897 来自本机实测，Clash 必须保持运行；若将来端口变化需重新核对。用户需先关闭原失败主程序再自行双击启动器，结果尚待反馈，不当作已修复。
+依据 Go net/http ProxyFromEnvironment 官方说明，标准代理路径读取 HTTP_PROXY/HTTPS_PROXY/NO_PROXY：https://pkg.go.dev/net/http#ProxyFromEnvironment 。错误文本符合 Go HTTP 客户端，但 Sideloadly 是否在此路径采用默认代理实现仍以实测为准。
