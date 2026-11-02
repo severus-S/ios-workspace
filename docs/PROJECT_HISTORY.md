@@ -52,3 +52,5 @@ Windows Update 只读扫描找到待安装 Apple USBDevice 538.0.0.0 和 552.0.0
 重新校验 MyFirstApp 1.0.0 (3) IPA 通过，进入人工签名安装步骤；未声称 App 已安装或续签通过。
 
 后续登录出现 -22406；用户等待至少 10 分钟仍失败并确认密码正确。已核对 Store iCloud 状态与官网 Anisette 指引，原因未定；下一步确认实际认证模式，不把等待或密码核对当作已修复。
+
+设置截图确认 v0.72 当前使用 Auto。依据官方 Windows Fake Anisette 支持说明，建议用户手动选择 Fake Anisette 进行一次对比测试；结果尚待反馈，其他签名设置保持不变。

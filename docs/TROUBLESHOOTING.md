@@ -66,3 +66,6 @@ Windows Update 只读 COM 扫描成功（ResultCode=2），返回适用但未下
 官方 FAQ 区分 Local/Remote Anisette；下一步先请用户提供主界面齿轮设置里的认证模式区域，确定实际模式后再排查。
 不读取保存的密码/认证缓存，不让用户提供密码/验证码，不反复登录试错，不未经确认卸载现有 iCloud 或启用付费服务。
 来源：https://sideloadly.io/faq 、https://sideloadly.io/changelog （2026-11-02 查证）。登录、签名和真机安装仍未通过。
+
+用户随后提供 v0.72 设置截图：Anisette Authentication 当前 Auto，可选 Local、Fake2 Anisette、Fake Anisette、Remote；Signing Mode 为 Apple ID Sideload。
+官方 changelog v0.71.0 确认 Windows 支持 Fake Anisette，且 iTunes Anisette 优先。下一步让用户手动选 Fake Anisette（保持 Apple ID Sideload），确认后仅做一次登录对比测试；不是已验证修复，不据此卸载 iCloud或切换未知收费服务。
