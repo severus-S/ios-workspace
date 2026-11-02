@@ -94,3 +94,6 @@ AppleMobileDeviceService 进程启动于 20:05，早于 Bonjour 安装；下一�
 
 后续用户已重启服务，后台确认进程启动时间更新，仍无无线设备。USB 认证诊断证实既有信任有效、无线同步开关 true；发送 BonjourServiceChanged 后仍无效。
 直接使用系统已有配对记录完成 TCP 无线认证并读取同步状态成功，但 Apple 服务拔线 ListDevices 仍为空。细分证据和复现命令见 WIFI_DIAGNOSIS.md；下一步用户完整重启 Windows 后复测，不宣称重启已解决。
+
+完整重启后仍失败。原生服务解析和地址查询成功，IPv4/链路本地 IPv6 连接正常；原生公告 MAC 与配对记录 MAC 均格式有效但规范化比较仍不一致。
+新增 diagnose-bonjour-resolution.py 保存可复测诊断；基于该证据，下一步让用户仅对家庭 SSID 临时关闭私有 Wi-Fi 地址对比测试，失败恢复，尚未验证修复。具体隐私影响与边界见 WIFI_DIAGNOSIS.md。

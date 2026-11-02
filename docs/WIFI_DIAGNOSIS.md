@@ -20,6 +20,7 @@ EnableWifiDebugging=false 保持原样：当前目标是同步/侧载，不因�
 - 用户重新启动 Apple Mobile Device Service，后台确认进程时间变化，仍无无线设备。
 - 通过有效 USB 信任会话发送一次 com.apple.mobile.lockdown.BonjourServiceChanged 通知，成功发送；用户拔线复测仍不可见。
 - 手机无线身份 MAC 比较探测未取得可比较记录（空数组），不能据此判断私有 Wi-Fi 地址不匹配，也没有建议关闭该隐私功能。
+- 用户完整重启 Windows（后台确认本次开机时间 21:26:17）后仍失败，不能继续把未重启当成原因。
 
 ## 可复用命令
 
@@ -28,6 +29,8 @@ pwsh -File scripts/diagnose-device.ps1
 python scripts/diagnose-wifi.py --local-ip 192.168.1.207
 python scripts/diagnose-bonjour.py
 python scripts/diagnose-bonjour.py --dll 'C:/Program Files/iTunes/dnssd.dll'
+# 完整 Bonjour 服务解析及 A/AAAA 地址查询，输出省略主机名和设备标识
+python scripts/diagnose-bonjour-resolution.py --dll 'C:/Program Files/iTunes/dnssd.dll'
 python scripts/diagnose-usbmux.py
 # 一次性准备独立诊断环境，不用于 GitHub 构建
 python -m venv .tools/ios-diagnostics
@@ -46,7 +49,10 @@ TCP 诊断自动获取记录与显式传入记录曾出现不同验证结果，�
 
 ## 当前下一步
 
-让用户保存工作后完整重启 Windows，重新加载所有 Apple/Bonjour 组件。重启后 USB 确认同步选项仍在，再拔线复测；尚未执行这一轮，不承诺能修复。
+完整重启已执行且未解决。新增原生 DNSServiceResolve/GetAddrInfo 实测：解析正常，返回手机 IPv4 及 IPv6 地址，IPv4 和链路本地 IPv6 的 TCP 62078 都可达；另一个非链路本地 IPv6 地址不可达，尚未证明其与故障有因果关系。
+使用原生 Bonjour 结果与系统既有配对记录进行只输出布尔值的比较，重复确认：两侧 MAC 格式有效、规范化后仍不一致。此前 pymobiledevice3 空数组只是未取得比较样本，不是相等。
+项目源码亦说明私有 Wi-Fi 地址可能使公告 MAC 与配对 WiFiMACAddress 不同；这为主机自动识别问题提供了具体线索，但不是已证实根因。
+下一步由用户仅针对受信任的家庭 SSID 临时关闭“私有无线局域网地址”、重新加入并拔线复测。此操作会让该网络看到设备硬件地址、减少该网络上的地址随机化保护；其他网络保持原样，测试失败应恢复原设置。尚未执行，不标记稳定方案。
 若仍失败，保留 USB 签名/续签恢复路径，继续调查 Apple 软件自动登记，不以临时直连诊断冒充 Sideloadly 无线安装能力。
 
 技术来源：

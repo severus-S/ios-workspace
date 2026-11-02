@@ -83,3 +83,5 @@ MyFirstApp 1.0.0 (3) IPA 再校验通过。签名安装、首次启动、持久�
 
 后续两软件打开及重启 Apple 服务均未恢复无线列表。更深诊断已验证 USB 既有信任及直接 Wi-Fi 的既有信任认证，均能读取 EnableWifiConnections=true；仍无自动 Network 设备登记。
 因此“无线协议认证”通过，但“iTunes/Sideloadly 无线发现、无线安装/刷新、Daemon 自然续签”均未通过。完整证据见 WIFI_DIAGNOSIS.md，待完整重启 Windows 后复测。
+
+完整重启后用户反馈仍失败，后台已确认新开机时间。完整原生 Bonjour 解析/地址查询通过；手机公告 MAC 与系统配对 MAC 重复规范化比较均不一致（仅记录布尔结果，无原始 MAC/设备标识）。待家庭 SSID 私有地址临时关闭对比测试，无线 UI/续签仍未通过。
