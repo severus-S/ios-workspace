@@ -58,3 +58,11 @@ Windows Update 只读 COM 扫描成功（ResultCode=2），返回适用但未下
 
 复测已通过：用户安装独立 538 x64 驱动后，两应用截图均显示手机；后台看到 Apple USB 复合设备及 USB Device 接口绑定 oem8.inf / Apple 538.0.0.0，状态 OK。
 关键区别是从“仅 MTP”恢复为完整 Apple USB 复合接口；正常情况下 MTP 子接口仍存在，不应因看到 wpdmtp.inf 就再次强制更换该子接口。
+
+## Sideloadly 登录 -22406（待解决）
+
+用户截图出现 Login failed (-22406)，在 Apple 账号登录阶段失败。用户等待至少 10 分钟后仍失败，并确认密码正确；不能继续把错误等同于密码输错，也不能视为 IPA/USB 安装错误。
+当前确认安装的是 Store iCloud 15.10.39.0；未检测到网页版 iCloud 注册项或常见 Internet Services 认证组件路径。这与官网要求网页版 iTunes/iCloud 的指引有差异，但尚未证明是本次错误原因。
+官方 FAQ 区分 Local/Remote Anisette；下一步先请用户提供主界面齿轮设置里的认证模式区域，确定实际模式后再排查。
+不读取保存的密码/认证缓存，不让用户提供密码/验证码，不反复登录试错，不未经确认卸载现有 iCloud 或启用付费服务。
+来源：https://sideloadly.io/faq 、https://sideloadly.io/changelog （2026-11-02 查证）。登录、签名和真机安装仍未通过。
