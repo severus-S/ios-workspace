@@ -68,3 +68,6 @@ Windows Update 只读扫描找到待安装 Apple USBDevice 538.0.0.0 和 552.0.0
 
 Bonjour 安装后确认服务运行但用户仍反馈不见设备；手机/电脑同为 192.168.1.0/24，收到手机 Apple 无线服务 mDNS 报文且 TCP 62078 可达。
 增加只读 diagnose-wifi.py 并执行实网探测，省略服务实例中的设备标识。检查时 iTunes/Sideloadly 主程序未运行，要求用户重新打开后分别核对；无线 UI 和刷新仍未通过。
+
+用户重新打开两主程序后仍无无线设备。新增原生 Bonjour API 和本地 usbmux 只读检查：系统/iTunes 两版 Bonjour DLL 均发现服务成功，而 Apple 服务 ListDevices 返回空。
+Apple 设备服务一直从 Bonjour 安装前运行；下一步请求用户手动重启该服务后复测，未更改网络/防火墙或配对记录。

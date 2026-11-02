@@ -86,3 +86,8 @@ Windows Update 只读 COM 扫描成功（ResultCode=2），返回适用但未下
 用户确认手机 IPv4 192.168.1.229，Wi-Fi 同步仍勾选并应用；电脑 192.168.1.207/24。
 新增只读 `scripts/diagnose-wifi.py --local-ip 192.168.1.207`，实际收到手机 _apple-mobdev2._tcp.local 的 PTR/TXT/SRV 报文；另测手机 TCP 62078 可连接。证据说明对应局域网发现报文和该端口连接可达，不证明无线配对或续签成功。
 此时重复两次进程检查均仅有 mDNSResponder 和 sideloadlydaemon，未见 iTunes/Sideloadly 主程序；下一步由用户打开 iTunes 等待设备发现，再打开 Sideloadly，分别核对设备列表。不据此关闭防火墙或改路由器。
+
+用户重新打开两应用后截图仍均无设备。进一步实测系统 dnssd.dll 2.0.2 和 iTunes 自带 dnssd.dll 3.1.0.2 的 DNSServiceBrowse 都成功返回 Apple 无线服务（error=0），因此不是仅 raw UDP 可达。
+新增只读 diagnose-bonjour.py，可用 --dll 指定 iTunes 官方 DLL；输出只含服务类型、接口和错误码，省略设备实例名。API 依据 Apple mDNSResponder dns_sd.h。
+直接调用本机 Apple 服务 usbmux ListDevices 返回空设备列表（未读任何配对记录/私钥）。新增 diagnose-usbmux.py 保存此只读检查，协议依据 libimobiledevice/libusbmuxd 源码。
+AppleMobileDeviceService 进程启动于 20:05，早于 Bonjour 安装；下一步由用户关闭两主程序，在“服务”中重新启动 Apple Mobile Device Service 后再打开两应用复测。这是针对性试验，不是已证实原因/修复。
