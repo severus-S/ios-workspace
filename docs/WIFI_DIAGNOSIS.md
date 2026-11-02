@@ -62,6 +62,8 @@ TCP 诊断自动获取记录与显式传入记录曾出现不同验证结果，�
 用户随后通过截图确认链条提示为 Re-Pair，并执行后收到 Pairing repaired 提示，但拔线仍不见设备。原生重配试验未解决，不将提示中的 should be available 当作成功证据。
 进一步日志确认：Apple Mobile Device Service 进程启动于 21:50:11，Bonjour 3.1 服务在 21:51:32 才完成启动，且有明确 Service started 事件。此前服务重启发生在新版 Bonjour 启动之前。
 下一步仅重新加载 Apple Mobile Device Service 并核验其启动晚于 Bonjour，再拔线复测；这是新的版本切换时序验证，不重装软件、不删除配对或 App 数据。
+随后同轮检查证实 AMDS 已与 Bonjour 的 127.0.0.1:5354 建立 TCP 连接，不能仅凭进程启动先后判定它没有重连。取消以上追加重启建议；该时序未作为根因。
+当前无线故障保留为未解决，不重复更改手机/网络设置。先通过现有 USB 路径核验 Daemon 是否登记 MyFirstApp，并执行一次手动刷新以建立可用恢复方案；USB 刷新尚未验证。
 若仍失败，保留 USB 签名/续签恢复路径，继续调查 Apple 软件自动登记，不以临时直连诊断冒充 Sideloadly 无线安装能力。
 
 技术来源：

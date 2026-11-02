@@ -115,3 +115,4 @@ AppleMobileDeviceService 进程启动于 20:05，早于 Bonjour 安装；下一�
 原生 Re-Pair 已执行，工具显示 Pairing repaired，但用户实测拔线仍失败。日志检查出现新的时序证据：AMDS 启动 21:50:11，新版 Bonjour Service started 为 21:51:32，AMDS 尚未在新服务启动后重新加载。
 之前 Bonjour ERROR read_msg errno 10054 发生在组件切换前，不能直接当作持续故障根因；21:37 DNSServiceResolve 活跃过两分钟的日志也可能来自诊断/客户端，不能据此断定网络不通。
 下一步针对版本切换顺序重新启动一次 AMDS，记录新的进程时间及 USB/Network 列表结果，不重复卸载安装或清理 App。
+同轮进一步核对：AMDS 已连接 Bonjour 本机 TCP 5354，故不采用上述单凭启动时序的追加重启建议；尚无充分根因证据。无线部分保持待解决，接下来先核验 USB Daemon 登记和刷新恢复路径。
