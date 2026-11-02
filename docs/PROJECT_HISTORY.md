@@ -99,3 +99,6 @@ Apple secure 下载旧包 EOF/超时，改用 Apple 官方 appldnld 同路径并
 
 用户提供托盘菜单截图：Daemon 已勾选开机启动，Current Installs 包含 MyFirstApp，设备为 USB 在线，签名剩余显示 6 天。
 确认自动刷新登记存在，准备通过 Refresh All Manually 做一次 USB 刷新验收；尚未执行，不将其等同于自然自动续签已验证。
+
+用户随后执行 Refresh All Manually，确认出现成功提示且 App 数据保留。USB 手动刷新验收通过，可作为当前已验证的续签恢复路径。
+无线自动登记仍未解决，开机自启动的实际行为、临近到期自动刷新、精确有效期前移和跨原到期日运行仍未验证；不把手动刷新成功写为无人值守自动续签成功。

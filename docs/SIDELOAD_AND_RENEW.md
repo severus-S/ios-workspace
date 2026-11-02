@@ -55,6 +55,8 @@ Get-Service 'Apple Mobile Device Service','Bonjour Service' -ErrorAction Silentl
 
 当前实测菜单入口：任务栏 Daemon 图标右键 → Current Installs，可查看 MyFirstApp、连接方式与剩余天数；用户截图已确认 USB 在线和 App 登记。菜单中 Automatically Launch on System Boot 已勾选，开机启动仍需下次重启观察。
 USB 手动测试可用根菜单 Refresh All Manually（会刷新已登记的全部 App，执行前检查列表；本次截图仅列出 MyFirstApp）。同日测试剩余天数可能仍显示 6，须结合完成日志和 App 运行/数据交叉验证。
+本工作区此次真机验收中，用户已执行该命令并确认成功提示及数据保留。当前 USB 手动刷新可用；无线与自然自动刷新仍未通过。
+在自动刷新尚未验证前，建议第 5–6 天连接 USB、运行该手动命令并确认成功，勿只依赖托盘图标或已勾选自启动。若未取得精确新到期时间，继续保留到期前复核和跨原到期日验证。
 
 验收必须包括：
 
