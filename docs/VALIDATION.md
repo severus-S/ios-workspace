@@ -59,3 +59,6 @@ SHA256：`b4ad77ff7fdd0171862df5bd0be0053ecc71c71a0b20a665f7f33691a2e3f886`。
 2026-11-02：再次校验现有 1.0.0 (3) IPA 通过。后台未检测到 Sideloadly/iTunes 运行进程或 Apple 手机服务，尚无安装成功证据。
 发现 Store 版 iCloud 15.10.39.0，保持原样；Sideloadly 官网要求网页版 Apple 组件，后续遇冲突应先说明影响并由用户处理。
 屏幕自动控制已被用户中止；后续电脑界面和手机操作均由用户执行，等待人工安装软件及 USB 配对。
+
+后续用户完成软件安装/插线并确认信任：检测到 iTunes 12.13.12.3、Apple Mobile Device Support 20.0.1.47、Sideloadly 运行进程（用户截图版本 v0.72）。
+Apple Mobile Device Service 已运行；Apple iPhone USB 枚举状态 OK/问题码 0，当前驱动 wpdmtp.inf（Microsoft）。两应用仍未识别设备，配对可用性、签名安装和续签仍待验证。

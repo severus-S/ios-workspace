@@ -38,3 +38,9 @@ deploy-ios.ps1 已用真实 IPA 执行校验并输出指引；手机签名/安�
 检测到现有 Store 版 iCloud 15.10.39.0，未卸载。已从 Apple 官网下载 iTunes64Setup.exe，Authenticode 有效、签名者 Apple Inc.；安装尚未确认完成。
 用户同意运行 Sideloadly 安装器后，屏幕控制被 Escape 中止，不能认定安装已完成。
 用户明确要求今后所有电脑屏幕操作由本人完成；代理仅提供步骤，并执行后台文件、日志与连接检查。此规则已写入 AGENTS.md。
+
+## 2026-11-02 — USB 识别故障排查
+
+用户安装软件并 USB 连接后，两应用仍无设备。后台证实 Apple iPhone 已枚举，Apple 服务运行，但当前绑定微软 MTP 驱动；用户已完成信任。
+新增只读 diagnose-device.ps1，记录排查证据到 TROUBLESHOOTING.md。驱动修复及真实安装尚未完成，不把 USB 枚举记为安装通过。
+Windows Update 只读扫描找到待安装 Apple USBDevice 538.0.0.0 和 552.0.0.0；告知用户通过更新界面安装，尚未执行驱动安装。

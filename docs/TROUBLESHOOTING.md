@@ -41,3 +41,15 @@
 Run `41439468904`：Xcode 16.4 / iPhoneOS SDK 18.5 输出 BUILD SUCCEEDED，随后架构校验失败。
 `lipo -verify_arch arm64 <file>` 把文件路径当作架构参数；已改成 `xcrun lipo <file> -verify_arch arm64`。
 此次失败不是 Swift 编译错误；最终复测结果记录在 VALIDATION.md。
+
+## 首次连接：Windows 能看到 iPhone，但 iTunes/Sideloadly 看不到
+
+2026-11-02 实测：USB VID_05AC/PID_12A8 枚举为 Apple iPhone，设备状态 OK/问题码 0；绑定微软 wpdmtp.inf/WUDFWpdMtp（10.0.26100.8521）。
+Apple Mobile Device Service 正在运行；已安装 iTunes 12.13.12.3 和 Apple Mobile Device Support 20.0.1.47。
+用户确认手机已点“信任”并输入密码。未在本机 Driver Store 及 Apple 安装目录找到 usbaapl 驱动。
+这些证据将排查重点指向 Apple USB 驱动匹配/安装，尚不能认定已找到并修复全部原因。
+使用 `pwsh -File scripts/diagnose-device.ps1` 重查，输出省略设备序列号。
+优先使用设备管理器自动更新或 Windows Update 的 Apple 驱动；不从第三方驱动站下载，不盲目更换服务/恢复手机。
+所有设备管理器/安装界面操作由用户执行；更新后重新插线，并以 iTunes/Sideloadly 真实显示设备复测。
+Windows Update 只读 COM 扫描成功（ResultCode=2），返回适用但未下载的 `Apple, Inc. - USBDevice - 538.0.0.0` 和 `Apple, Inc. USBDevice Driver Update (552.0.0.0)`。
+下一步由用户在 Windows 更新 → 高级选项 → 可选更新中检查 Apple 驱动并安装；没有在后台安装更新。安装后需重查实际绑定驱动并复测两应用，不能把扫描到更新当作修复成功。
