@@ -91,3 +91,6 @@ Windows Update 只读 COM 扫描成功（ResultCode=2），返回适用但未下
 新增只读 diagnose-bonjour.py，可用 --dll 指定 iTunes 官方 DLL；输出只含服务类型、接口和错误码，省略设备实例名。API 依据 Apple mDNSResponder dns_sd.h。
 直接调用本机 Apple 服务 usbmux ListDevices 返回空设备列表（未读任何配对记录/私钥）。新增 diagnose-usbmux.py 保存此只读检查，协议依据 libimobiledevice/libusbmuxd 源码。
 AppleMobileDeviceService 进程启动于 20:05，早于 Bonjour 安装；下一步由用户关闭两主程序，在“服务”中重新启动 Apple Mobile Device Service 后再打开两应用复测。这是针对性试验，不是已证实原因/修复。
+
+后续用户已重启服务，后台确认进程启动时间更新，仍无无线设备。USB 认证诊断证实既有信任有效、无线同步开关 true；发送 BonjourServiceChanged 后仍无效。
+直接使用系统已有配对记录完成 TCP 无线认证并读取同步状态成功，但 Apple 服务拔线 ListDevices 仍为空。细分证据和复现命令见 WIFI_DIAGNOSIS.md；下一步用户完整重启 Windows 后复测，不宣称重启已解决。

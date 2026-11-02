@@ -71,3 +71,7 @@ Bonjour 安装后确认服务运行但用户仍反馈不见设备；手机/电�
 
 用户重新打开两主程序后仍无无线设备。新增原生 Bonjour API 和本地 usbmux 只读检查：系统/iTunes 两版 Bonjour DLL 均发现服务成功，而 Apple 服务 ListDevices 返回空。
 Apple 设备服务一直从 Bonjour 安装前运行；下一步请求用户手动重启该服务后复测，未更改网络/防火墙或配对记录。
+
+服务重启后台核实生效但未解决。新增独立 pymobiledevice3 11.49.2 环境和 diagnose-pairing.py，USB 既有信任验证通过、无线同步开关 true。
+发送一次无线服务重新发布通知后仍不见设备；显式使用本机既有信任记录的直接 Wi-Fi 认证/读取状态成功，Apple 服务自动枚举仍空。
+证据与边界写入 WIFI_DIAGNOSIS.md；未创建新配对，未开启无线调试，未保存或提交密钥，后续让用户完整重启电脑再复测。
