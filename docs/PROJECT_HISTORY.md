@@ -84,3 +84,5 @@ Apple 设备服务一直从 Bonjour 安装前运行；下一步请求用户手�
 
 Apple secure 下载旧包 EOF/超时，改用 Apple 官方 appldnld 同路径并断点续传，完整 200998888 字节原包核签 Valid。
 仅提取 Bonjour64.msi，确认 Bonjour 3.1.0.1 / Apple 签名 Valid；新增 BONJOUR_COMPONENT.md，交由用户单独升级该服务并复测。未执行安装，未运行旧 iTunes 安装器。
+
+后续后台确认用户已安装 Bonjour 3.1.0.1，服务运行、路径为 Program Files/Bonjour。用户遇到 Sideloadly 更新元数据 TLS 超时；本机 curl 同 URL 返回 HTTP 200，暂不能认定持续网络故障或与无线识别问题同因。

@@ -97,3 +97,9 @@ AppleMobileDeviceService 进程启动于 20:05，早于 Bonjour 安装；下一�
 
 完整重启后仍失败。原生服务解析和地址查询成功，IPv4/链路本地 IPv6 连接正常；原生公告 MAC 与配对记录 MAC 均格式有效但规范化比较仍不一致。
 新增 diagnose-bonjour-resolution.py 保存可复测诊断；基于该证据，下一步让用户仅对家庭 SSID 临时关闭私有 Wi-Fi 地址对比测试，失败恢复，尚未验证修复。具体隐私影响与边界见 WIFI_DIAGNOSIS.md。
+
+## Sideloadly 启动时更新检查 TLS 超时
+
+用户截图：GET https://sideloadly.io/release/windows-amd64.json 的 net/http TLS handshake timeout。这是软件更新检查失败，不是 IPA 签名/安装错误，也不能据此判断 Bonjour 安装失败。
+同轮本机 curl 复测该 URL 返回 HTTP 200，TLS 约 1.35 秒，说明此时该命令路径可达；不证明应用采用相同代理路径或不会再次超时。
+建议先关闭超时提示/退出启动程序后重开一次观察，不批量改代理、不关闭 TLS 验证、不因该提示重装 Apple 驱动。若持续出现，再分别检查应用与命令实际使用的代理路径。

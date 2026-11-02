@@ -22,3 +22,5 @@
 5. 后台核对 Bonjour 实际版本、服务状态与 `python scripts/diagnose-usbmux.py`；两应用可见后仍需真实刷新才能确认 Wi-Fi 续签路径。
 
 这是有限范围兼容性试验，不保证修复。当前可靠完成的仍是 USB 签名安装、启动和持久化；无线自动枚举及自然续签未通过。
+
+后续实测已确认：Bonjour 注册版本为 3.1.0.1，服务 Running，mDNSResponder.exe 位于 Program Files/Bonjour。组件升级完成；无线识别是否改善仍需单独复测。Sideloadly 启动更新检查 TLS 超时与组件安装结果应区分。
