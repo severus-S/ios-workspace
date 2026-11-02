@@ -92,3 +92,8 @@ Bonjour 3.1.0.1 已核实安装和运行，但未解决无线设备自动枚举�
 
 用户完成原生 Re-Pair，收到修复提示，但无线实际仍失败，配对工具成功提示未作为无线验收通过。日志新增启动时序证据：新版 Bonjour 21:51:32 才就绪，AMDS 启动仍为 21:50:11；待正确顺序重新加载后复测。
 补充检查确认 AMDS 已连接 Bonjour 本机 TCP 5354，不依据上述时序继续要求重启。无线自动登记仍未解决；Daemon 是否登记该 App、USB 刷新和自然后台续签均待验证。
+
+后续 Daemon 菜单截图确认：Automatically Launch on System Boot 已勾选；Current Installs 列出 MyFirstApp，设备 online,usb，显示 6 days left。
+App 刷新登记及开机启动配置在界面层面通过；这不证明重启后自启动已实测，也不证明刷新成功或后台自然续签已执行。
+菜单中的有效 Bundle ID 带 Sideloadly 自动签名后缀，应继续使用同一成功 Apple ID/自动 ID 设置覆盖更新；不在仓库记录个人签名账号/设备标识。
+下一步用户在 USB 连接下执行 Refresh All Manually，按完成提示/日志及 App 启动与数据保持验收。同日重签后天数可能仍取整显示 6，不以是否出现 7 作为唯一判断。

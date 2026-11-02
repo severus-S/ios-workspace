@@ -96,3 +96,6 @@ Apple secure 下载旧包 EOF/超时，改用 Apple 官方 appldnld 同路径并
 用户确认 Re-Pair 提示并完成修复，截图显示 Pairing repaired，拔线仍不见设备，故原生重新配对未解决。
 检查系统事件确认 Bonjour 3.1 于 21:51:32 启动，AMDS 仍是 21:50:11 的进程；准备让用户在新版 Bonjour 就绪后重新加载 AMDS，并后台核对时间与实际枚举，不保证成功。
 紧接着核对 AMDS 已有至 Bonjour 的本机 TCP 连接，因此不以该时序要求用户继续重复重启。无线故障未解决，下一步优先确认 Daemon 登记及 USB 实际刷新；未宣称自动续签已可靠。
+
+用户提供托盘菜单截图：Daemon 已勾选开机启动，Current Installs 包含 MyFirstApp，设备为 USB 在线，签名剩余显示 6 天。
+确认自动刷新登记存在，准备通过 Refresh All Manually 做一次 USB 刷新验收；尚未执行，不将其等同于自然自动续签已验证。

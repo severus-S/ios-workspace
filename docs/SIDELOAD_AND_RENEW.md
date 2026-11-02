@@ -53,6 +53,9 @@ Get-Service 'Apple Mobile Device Service','Bonjour Service' -ErrorAction Silentl
 电脑休眠/关机/用户退出、Daemon 未启动、无线设备不可见或认证过期都可能中断续签。
 本工作区不自动改休眠、自启动或防火墙；按本人需求在界面设置，验证后记录。
 
+当前实测菜单入口：任务栏 Daemon 图标右键 → Current Installs，可查看 MyFirstApp、连接方式与剩余天数；用户截图已确认 USB 在线和 App 登记。菜单中 Automatically Launch on System Boot 已勾选，开机启动仍需下次重启观察。
+USB 手动测试可用根菜单 Refresh All Manually（会刷新已登记的全部 App，执行前检查列表；本次截图仅列出 MyFirstApp）。同日测试剩余天数可能仍显示 6，须结合完成日志和 App 运行/数据交叉验证。
+
 验收必须包括：
 
 1. 初装记录签名到期时间、App 版本、计数和便签。
