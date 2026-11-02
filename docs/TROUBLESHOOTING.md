@@ -109,3 +109,5 @@ AppleMobileDeviceService 进程启动于 20:05，早于 Bonjour 安装；下一�
 准备根目录 Start-Sideloadly-Proxy.cmd：只为用户启动的 Sideloadly 子进程设置代理环境变量，NO_PROXY 包含本机/私网/局域网域名；不修改注册表、全局环境或 TLS 验证。--check 模式只核对路径与显示配置，不启动应用。
 代理端口 7897 来自本机实测，Clash 必须保持运行；若将来端口变化需重新核对。用户需先关闭原失败主程序再自行双击启动器，结果尚待反馈，不当作已修复。
 依据 Go net/http ProxyFromEnvironment 官方说明，标准代理路径读取 HTTP_PROXY/HTTPS_PROXY/NO_PROXY：https://pkg.go.dev/net/http#ProxyFromEnvironment 。错误文本符合 Go HTTP 客户端，但 Sideloadly 是否在此路径采用默认代理实现仍以实测为准。
+
+用户实测该启动器可正常打开主界面；仍无设备是既有无线自动登记问题，不应继续围绕官网 TLS 重试。Bonjour 升级到 3.1.0.1 亦未解决。下一步在 USB 正常连接时确认并尝试 Sideloadly 自带 re-pair 入口（官方 changelog v0.23.0），记录工具提示/修复结果，不用未确认的图标含义直接操作。

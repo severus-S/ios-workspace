@@ -89,3 +89,6 @@ Apple secure 下载旧包 EOF/超时，改用 Apple 官方 appldnld 同路径并
 
 更新检查仍失败后做连接对比：显式代理与 IPv4 直连可用，普通双栈直连超时；Codex 的代理环境与 Explorer 常规启动环境有差异。
 新增 Start-Sideloadly-Proxy.cmd，仅给本次子进程配置已验证代理和局域网 bypass；未全局更改代理或 TLS。用户自行启动后验证，尚未声称解决更新检查或无线枚举问题。
+
+用户确认代理启动器可打开 Sideloadly，启动更新超时路径恢复；仍无无线设备。Bonjour 3.1.0.1 及 Apple 服务运行，后台自动设备列表仍空，故 Bonjour 升级也未解决无线问题。
+下一步使用官方支持的 Sideloadly USB 重新配对入口，先由用户通过工具提示确认链条按钮含义，再人工操作并记录结果；尚未执行，不标为修复。
