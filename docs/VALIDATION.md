@@ -75,3 +75,5 @@ MyFirstApp 1.0.0 (3) IPA 再校验通过。签名安装、首次启动、持久�
 
 用户随后确认计数与便签在结束进程重开后仍保留，当前版本 AppStorage 持久化通过。
 这不代表覆盖更新保留数据已通过；Wi-Fi 发现、Daemon 登记/实际刷新及自然后台续签仍需验证。
+
+用户无线复测报告拔线后设备消失。后台确认 Daemon/iTunes/Sideloadly 与 Apple 服务运行、Bonjour 未安装；Apple 官方 Bonjour 安装包已下载并核签，Bonjour64.msi 已提取，待用户安装和复测。无线及续签验收保持未通过。

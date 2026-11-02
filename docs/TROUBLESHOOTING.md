@@ -71,3 +71,13 @@ Windows Update 只读 COM 扫描成功（ResultCode=2），返回适用但未下
 官方 changelog v0.71.0 确认 Windows 支持 Fake Anisette，且 iTunes Anisette 优先。下一步让用户手动选 Fake Anisette（保持 Apple ID Sideload），确认后仅做一次登录对比测试；不是已验证修复，不据此卸载 iCloud或切换未知收费服务。
 
 后续结果：用户进入 2FA 并最终提供 Done / 100% 截图，但成功截图使用的账号与最初失败账号不同。只能记录最终账号已完成认证并工具报告安装成功，不能将原账号错误标为已修复或把成功归因于单一设置。
+
+## USB 安装成功、拔线后无线设备不可见（待解决）
+
+2026-11-02 用户尝试 Wi-Fi 同步后报告拔线不见设备。iTunes、Sideloadly、Daemon 和 Apple 手机服务运行；未检测到 Bonjour 服务、mDNSResponder、安装注册项或标准安装目录。现有 iTunes 安装器也未包含 Bonjour MSI。
+以太网为 Public 网络配置文件，iTunes 入站规则 Allow/Any；未更改防火墙或网络类别，未检查路由器。
+根据 Sideloadly 官网 Windows Bonjour 提示，从 Apple 官方页 https://support.apple.com/en-us/106380 下载 BonjourPSSetup.exe，Authenticode Valid/Apple Inc.。
+下载 URL：https://download.info.apple.com/Mac_OS_X/061-8098.20100603.gthyu/BonjourPSSetup.exe
+只用 tar 提取 Bonjour64.msi 到 `.tools/apple-packages/Bonjour64.msi`，供用户手动安装 Bonjour 服务；不安装打印向导或 AppleSoftwareUpdate。
+这是 Apple 仍提供的旧独立包，Windows 11 本机兼容和是否解决无线问题尚待安装后复测，不能保证。
+安装后重启 iTunes/Sideloadly，USB 再确认 Wi-Fi 同步已应用，保持手机同 LAN 且亮屏，再拔线。若仍不可见，继续查实际子网、Public 防火墙策略、mDNS 和 OpenWrt 隔离，不先关闭防火墙。
