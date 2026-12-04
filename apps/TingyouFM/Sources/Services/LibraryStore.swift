@@ -133,16 +133,32 @@ final class LibraryStore {
         let local = cloudSnapshot()
         let merged = local.merging(remote)
         guard merged != local else { return }
-        snapshot.favorites = merged.favorites.values.compactMap { change in
-            change.value.map { (album: $0, date: change.updatedAt) }
-        }.sorted { lhs, rhs in
-            lhs.date == rhs.date ? lhs.album.id < rhs.album.id : lhs.date > rhs.date
-        }.map(\.album)
-        snapshot.favoriteChanges = merged.favorites.mapValues(\.updatedAt)
-        snapshot.history = merged.history.values.compactMap(\.value).sorted { lhs, rhs in
-            lhs.updatedAt == rhs.updatedAt ? lhs.id < rhs.id : lhs.updatedAt > rhs.updatedAt
+        var activeFavorites: [(album: Album, date: Date)] = []
+        for change in merged.favorites.values {
+            if let album = change.value { activeFavorites.append((album, change.updatedAt)) }
         }
-        snapshot.historyRemovals = merged.history.filter { $0.value.value == nil }.mapValues(\.updatedAt)
+        activeFavorites.sort { lhs, rhs in
+            if lhs.date == rhs.date { return lhs.album.id < rhs.album.id }
+            return lhs.date > rhs.date
+        }
+        snapshot.favorites = activeFavorites.map { $0.album }
+        snapshot.favoriteChanges = merged.favorites.mapValues { $0.updatedAt }
+
+        var activeHistory: [ListeningEntry] = []
+        var removedHistory: [Int64: Date] = [:]
+        for (id, change) in merged.history {
+            if let entry = change.value {
+                activeHistory.append(entry)
+            } else {
+                removedHistory[id] = change.updatedAt
+            }
+        }
+        activeHistory.sort { lhs, rhs in
+            if lhs.updatedAt == rhs.updatedAt { return lhs.id < rhs.id }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+        snapshot.history = activeHistory
+        snapshot.historyRemovals = removedHistory
         UserDefaults.standard.set(latest.map { String($0.id) }, forKey: Preference.lastAlbum)
         changed()
     }
