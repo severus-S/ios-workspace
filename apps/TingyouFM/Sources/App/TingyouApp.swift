@@ -28,6 +28,7 @@ struct TingyouApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var library: LibraryStore
     @State private var player: AudioPlayerManager
+    @State private var sync: LibrarySync
     private let api: APIClient
     private let imageSession: URLSession
 
@@ -46,6 +47,7 @@ struct TingyouApp: App {
         let library = LibraryStore()
         self.api = api
         _library = State(initialValue: library)
+        _sync = State(initialValue: LibrarySync(library: library))
         _player = State(initialValue: AudioPlayerManager(api: api, library: library, artworkSession: imageSession))
     }
 
@@ -54,13 +56,27 @@ struct TingyouApp: App {
             RootView(api: api)
                 .environment(library)
                 .environment(player)
+                .environment(sync)
                 .tint(ListeningStyle.tint)
                 .asyncImageURLSession(imageSession)
                 .preferredColorScheme(appearance.colorScheme)
-                .task { await player.restoreLast() }
+                .task(id: scenePhase) {
+                    guard scenePhase == .active else { return }
+                    await player.appDidBecomeActive()
+                    await player.restoreLast()
+                }
+                .task(id: scenePhase) {
+                    if scenePhase == .active { await sync.refreshWhileActive() }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .NSUbiquityIdentityDidChange)) { _ in
+                    sync.iCloudAccountDidChange()
+                }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { player.saveProgress() }
+            if phase == .background {
+                player.saveProgress()
+                Task { await sync.syncNow() }
+            }
         }
     }
 }
@@ -70,13 +86,16 @@ struct RootView: View {
 
     let api: APIClient
     @Environment(AudioPlayerManager.self) private var player
-    @State private var tab = Destination.discover
+    @State private var tab = Destination.library
+    @State private var hasOpenedDiscover = false
     @State private var showsPlayer = false
 
     var body: some View {
         TabView(selection: $tab) {
             Tab("发现", systemImage: "sparkle.magnifyingglass", value: .discover) {
-                NavigationStack { DiscoverView(api: api) }
+                if hasOpenedDiscover || tab == .discover {
+                    NavigationStack { DiscoverView(api: api) }
+                }
             }
             Tab("资料库", systemImage: "books.vertical", value: .library) {
                 NavigationStack { LibraryView(api: api) }
@@ -86,6 +105,9 @@ struct RootView: View {
             } label: {
                 Label("搜索", systemImage: "magnifyingglass")
             }
+        }
+        .onChange(of: tab) { _, destination in
+            if destination == .discover { hasOpenedDiscover = true }
         }
         .sensoryFeedback(.selection, trigger: player.wantsPlayback)
         .sensoryFeedback(.selection, trigger: player.chapterFeedback)

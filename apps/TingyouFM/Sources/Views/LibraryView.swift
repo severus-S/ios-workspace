@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LibraryView: View {
     private enum Shelf: String, CaseIterable, Identifiable {
@@ -150,10 +151,17 @@ struct LibraryView: View {
 struct SettingsView: View {
     let api: APIClient
     @Environment(AudioPlayerManager.self) private var player
+    @Environment(LibrarySync.self) private var sync
     @AppStorage(Preference.appearance) private var appearance = Appearance.dark
     @AppStorage(Preference.defaultRate) private var rate = 1.0
     @AppStorage(Preference.rewind) private var rewind = 15
     @AppStorage(Preference.forward) private var forward = 30
+    @AppStorage(Preference.bluetoothAutoplay) private var bluetoothAutoplay = true
+    @AppStorage(Preference.intro) private var intro = 0
+    @AppStorage(Preference.outro) private var outro = 0
+    @State private var choosesFolder = false
+    @State private var confirmsUnlink = false
+    @State private var folderSelectionError: String?
     @State private var clearing = false
     @State private var cleared = false
 
@@ -170,7 +178,18 @@ struct SettingsView: View {
                 }
                 Picker("快退", selection: $rewind) { intervals }
                 Picker("快进", selection: $forward) { intervals }
+                Toggle("蓝牙连接时自动续播", isOn: $bluetoothAutoplay)
+                    .accessibilityHint("打开 App 时，如果当前声音输出是蓝牙设备，则继续上次收听")
             }
+            Section {
+                Picker("跳过片头", selection: $intro) { segmentIntervals }
+                Picker("跳过片尾", selection: $outro) { segmentIntervals }
+            } header: {
+                Text("自动跳过")
+            } footer: {
+                Text("对所有章节生效。短章节会缩短跳过时间。")
+            }
+            iCloudSection
             Section("存储") {
                 Button("清理图片与章节目录缓存") {
                     clearing = true
@@ -189,7 +208,55 @@ struct SettingsView: View {
         .onChange(of: rate) { _, value in player.setRate(value) }
         .onChange(of: rewind) { _, _ in player.updateRemoteCommands() }
         .onChange(of: forward) { _, _ in player.updateRemoteCommands() }
+        .onChange(of: intro) { _, _ in player.updateSegmentPreferences() }
+        .onChange(of: outro) { _, _ in player.updateSegmentPreferences() }
+        .fileImporter(isPresented: $choosesFolder, allowedContentTypes: [.folder]) { result in
+            switch result {
+            case .success(let folder):
+                folderSelectionError = nil
+                Task { await sync.link(folder) }
+            case .failure(let error):
+                folderSelectionError = error.localizedDescription
+            }
+        }
+        .confirmationDialog("停止 iCloud 同步？", isPresented: $confirmsUnlink, titleVisibility: .visible) {
+            Button("停止同步", role: .destructive) { sync.unlink() }
+        } message: {
+            Text("本机资料库和 iCloud Drive 上的同步文件都会保留。")
+        }
         .alert("已清理缓存", isPresented: $cleared) { Button("好", role: .cancel) {} }
+    }
+
+    private var iCloudSection: some View {
+        Section {
+            if let folder = sync.folderName {
+                LabeledContent("同步文件夹", value: folder)
+            }
+            if sync.isSyncing {
+                ProgressView("正在同步资料库")
+            } else if let message = folderSelectionError ?? sync.message {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            } else if let date = sync.lastExchange {
+                LabeledContent("最近合并") { Text(date, format: .relative(presentation: .named)) }
+            }
+            if sync.isLinked {
+                Button("立即同步") { Task { await sync.syncNow() } }
+                    .disabled(sync.isSyncing)
+                Button("停止同步", role: .destructive) { confirmsUnlink = true }
+            } else {
+                Button("选择 iCloud Drive 文件夹", systemImage: "icloud") { choosesFolder = true }
+            }
+        } header: {
+            Text("iCloud 同步")
+        } footer: {
+            Text("使用当前 Apple ID 的 iCloud Drive。首次在「文件」中选择 iCloud Drive 文件夹，其他设备选择同一文件夹，即可同步收藏和收听进度。")
+        }
+    }
+
+    private var segmentIntervals: some View {
+        ForEach(Preference.segmentOptions, id: \.self) { seconds in
+            Text(seconds == 0 ? "关闭" : "\(seconds) 秒").tag(seconds)
+        }
     }
 
     private var intervals: some View {

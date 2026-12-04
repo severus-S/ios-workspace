@@ -28,11 +28,22 @@ final class AudioPlayerManager {
         var chapter: Chapter { chapters[offset] }
     }
 
+    struct AudioOutput: Equatable {
+        let name: String
+        let symbol: String
+        let bluetoothID: String?
+    }
+
     private let api: APIClient
     private let library: LibraryStore
     private let artworkSession: URLSession
     private let player = AVPlayer()
     @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var outroObserver: Any?
+    @ObservationIgnored private var attemptedBluetoothAutoplay = false
+    @ObservationIgnored private var requiredBluetoothID: String?
+    @ObservationIgnored private var shouldSkipIntro = false
+    @ObservationIgnored private var chapterEnded = false
     @ObservationIgnored private var timeControlObserver: NSKeyValueObservation?
     @ObservationIgnored private var itemObserver: NSKeyValueObservation?
     @ObservationIgnored private var notifications: [NSObjectProtocol] = []
@@ -63,6 +74,13 @@ final class AudioPlayerManager {
     private(set) var sleepChoice = SleepChoice.off
     private(set) var sleepDeadline: Date?
     private(set) var chapterFeedback = 0
+    private(set) var audioOutput = AudioOutput(name: "iPhone 扬声器", symbol: "speaker.wave.2", bluetoothID: nil)
+
+    private var segments: PlaybackSegments {
+        let defaults = UserDefaults.standard
+        return PlaybackSegments(duration: duration, intro: defaults.integer(forKey: Preference.intro),
+                                outro: defaults.integer(forKey: Preference.outro))
+    }
 
     var canGoBack: Bool { (selection?.offset ?? 0) > 0 }
     var canGoForward: Bool {
@@ -81,6 +99,22 @@ final class AudioPlayerManager {
         installRemoteCommands()
     }
 
+    func appDidBecomeActive() async {
+        if !audioSessionActive { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio) }
+        updateAudioOutput()
+        guard !attemptedBluetoothAutoplay else { return }
+        let enabled = UserDefaults.standard.object(forKey: Preference.bluetoothAutoplay) as? Bool ?? true
+        if enabled, audioOutput.bluetoothID == nil, library.latest != nil {
+            do { try await Task.sleep(for: .milliseconds(600)) }
+            catch { return }
+            updateAudioOutput()
+        }
+        attemptedBluetoothAutoplay = true
+        guard enabled, !wantsPlayback, !isLoading, let bluetoothID = audioOutput.bluetoothID,
+              let entry = library.latest else { return }
+        resume(entry, requiredBluetoothID: bluetoothID)
+    }
+
     func restoreLast() async {
         guard selection == nil, loadTask == nil else { return }
         let savedID = UserDefaults.standard.string(forKey: Preference.lastAlbum).flatMap { Int64($0) }
@@ -93,9 +127,21 @@ final class AudioPlayerManager {
     }
 
     func resume(_ entry: ListeningEntry) {
+        resume(entry, requiredBluetoothID: nil)
+    }
+
+    private func resume(_ entry: ListeningEntry, requiredBluetoothID: String?) {
+        self.requiredBluetoothID = requiredBluetoothID
         failedEntry = nil
         if selection?.album.id == entry.id, selection?.chapter.index == entry.lastChapterIdx {
-            play()
+            if entry.duration > 0, entry.lastPositionSec >= entry.duration - 0.25, canGoForward {
+                go(1)
+            } else {
+                if !wantsPlayback, abs(position - entry.lastPositionSec) > 1 {
+                    seek(to: entry.lastPositionSec)
+                }
+                requestPlayback()
+            }
             return
         }
         capturePlayhead()
@@ -114,7 +160,13 @@ final class AudioPlayerManager {
                 guard requestID == request, !Task.isCancelled else { return }
                 loadTask = nil
                 guard !chapters.isEmpty else { throw APIClient.Failure.unavailable }
-                prepare(entry.album, chapters: chapters, index: entry.lastChapterIdx, position: entry.lastPositionSec, autoplay: wantsPlayback)
+                if entry.duration > 0, entry.lastPositionSec >= entry.duration - 0.25,
+                   let current = chapters.firstIndex(where: { $0.index == entry.lastChapterIdx }),
+                   chapters.indices.contains(current + 1) {
+                    prepare(entry.album, chapters: chapters, index: chapters[current + 1].index, position: 0, autoplay: wantsPlayback)
+                } else {
+                    prepare(entry.album, chapters: chapters, index: entry.lastChapterIdx, position: entry.lastPositionSec, autoplay: wantsPlayback)
+                }
             } catch {
                 guard requestID == request, !Task.isCancelled else { return }
                 loadTask = nil
@@ -125,6 +177,7 @@ final class AudioPlayerManager {
     }
 
     func start(_ album: Album, chapters: [Chapter], chapter: Chapter, position: Double = 0) {
+        requiredBluetoothID = nil
         if selection?.album.id == album.id, selection?.chapter.index == chapter.index {
             play()
             return
@@ -137,6 +190,11 @@ final class AudioPlayerManager {
     }
 
     func play() {
+        requiredBluetoothID = nil
+        requestPlayback()
+    }
+
+    private func requestPlayback() {
         guard selection != nil else { return }
         if let deadline = sleepDeadline, deadline <= .now {
             setSleep(.off)
@@ -147,14 +205,21 @@ final class AudioPlayerManager {
             return
         }
         wantsPlayback = true
+        let restart = chapterEnded || (duration > 0 && position >= duration - 0.25)
+        if restart {
+            chapterEnded = false
+            shouldSkipIntro = true
+            position = 0
+        }
         if issue != nil || player.currentItem == nil {
-            if duration > 0, position >= duration - 0.25 { position = 0 }
             retried = false
             loadStream(excluding: nil)
         } else if player.currentItem?.status == .failed {
             recoverStream()
-        } else if duration > 0, position >= duration - 0.25 {
-            seek(to: 0)
+        } else if restart {
+            shouldSkipIntro = false
+            position = segments.intro
+            seekCurrentItem(to: position)
         } else {
             startOutputIfReady()
         }
@@ -183,6 +248,8 @@ final class AudioPlayerManager {
     func seek(to seconds: Double) {
         guard selection != nil, seconds.isFinite, duration > 0 else { return }
         let target = max(0, min(seconds, duration))
+        shouldSkipIntro = false
+        chapterEnded = false
         position = target
         if player.currentItem?.status == .readyToPlay {
             seekCurrentItem(to: target)
@@ -190,6 +257,37 @@ final class AudioPlayerManager {
             persistProgress()
             updateNowPlaying()
         }
+    }
+
+    func updateSegmentPreferences() {
+        removeOutroObserver()
+        guard player.currentItem?.status == .readyToPlay, let threshold = segments.outroStart else { return }
+        let request = requestID
+        outroObserver = player.addBoundaryTimeObserver(
+            forTimes: [NSValue(time: CMTime(seconds: threshold, preferredTimescale: 600))], queue: .main
+        ) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, requestID == request else { return }
+                _ = skipOutroIfNeeded()
+            }
+        }
+        _ = skipOutroIfNeeded()
+    }
+
+    private func removeOutroObserver() {
+        guard let outroObserver else { return }
+        player.removeTimeObserver(outroObserver)
+        self.outroObserver = nil
+    }
+
+    @discardableResult
+    private func skipOutroIfNeeded() -> Bool {
+        guard wantsPlayback, !pendingSeek, !chapterEnded,
+              player.currentItem?.status == .readyToPlay,
+              let threshold = segments.outroStart,
+              player.currentTime().seconds >= threshold else { return false }
+        finishedChapter()
+        return true
     }
 
     func setRate(_ newValue: Double) {
@@ -242,6 +340,8 @@ final class AudioPlayerManager {
         duration = Double(max(0, chapters[offset].duration ?? 0))
         position = chapters[offset].index == index ? max(0, min(saved, duration > 0 ? duration : saved)) : 0
         recordedPosition = position
+        shouldSkipIntro = position == 0
+        chapterEnded = false
         wantsPlayback = autoplay
         interruptionResume = false
         isPlaying = false
@@ -255,7 +355,10 @@ final class AudioPlayerManager {
         }
         updateNowPlaying()
         if autoplay {
-            if duration > 0, position >= duration - 0.25 { position = 0 }
+            if duration > 0, position >= duration - 0.25 {
+                position = 0
+                shouldSkipIntro = true
+            }
             loadStream(excluding: nil)
         }
     }
@@ -319,6 +422,7 @@ final class AudioPlayerManager {
     }
 
     private func removeItem() {
+        removeOutroObserver()
         seekID = UUID()
         pendingSeek = false
         itemObserver = nil
@@ -337,6 +441,7 @@ final class AudioPlayerManager {
             let actual = item.duration.seconds
             if actual.isFinite, actual > 0 { duration = actual }
             isLoading = false
+            updateSegmentPreferences()
             if position > 0 {
                 position = duration > 0 ? min(position, duration) : position
                 seekCurrentItem(to: position)
@@ -371,13 +476,32 @@ final class AudioPlayerManager {
     private func startOutputIfReady() {
         defer { updateNowPlaying() }
         guard wantsPlayback, !pendingSeek, player.currentItem?.status == .readyToPlay else { return }
+        guard !skipOutroIfNeeded() else { return }
+        if shouldSkipIntro {
+            shouldSkipIntro = false
+            if position == 0, segments.intro > 0 {
+                position = segments.intro
+                seekCurrentItem(to: position)
+                return
+            }
+        }
         do {
+            if let requiredBluetoothID, bluetoothPort()?.uid != requiredBluetoothID {
+                pause()
+                return
+            }
             if !audioSessionActive {
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playback, mode: .spokenAudio)
                 try session.setActive(true)
                 audioSessionActive = true
             }
+            updateAudioOutput()
+            if let requiredBluetoothID, audioOutput.bluetoothID != requiredBluetoothID {
+                pause()
+                return
+            }
+            requiredBluetoothID = nil
             player.playImmediately(atRate: Float(rate))
         } catch {
             fail("无法启动音频。请检查音频输出后重试。")
@@ -396,6 +520,7 @@ final class AudioPlayerManager {
     }
 
     private func fail(_ message: String) {
+        requiredBluetoothID = nil
         removeItem()
         wantsPlayback = false
         isLoading = false
@@ -406,6 +531,7 @@ final class AudioPlayerManager {
     }
 
     private func pauseOutput() {
+        requiredBluetoothID = nil
         capturePlayhead()
         interruptionResume = false
         wantsPlayback = false
@@ -422,12 +548,14 @@ final class AudioPlayerManager {
     }
 
     private func capturePlayhead() {
-        guard !pendingSeek, player.currentItem?.status == .readyToPlay else { return }
+        guard !pendingSeek, !chapterEnded, player.currentItem?.status == .readyToPlay else { return }
         let current = player.currentTime().seconds
         if current.isFinite, current >= 0 { position = current }
     }
 
     private func finishedChapter() {
+        guard !chapterEnded else { return }
+        chapterEnded = true
         if duration > 0 { position = duration }
         persistProgress()
         if sleepChoice == .endOfChapter {
@@ -475,7 +603,7 @@ final class AudioPlayerManager {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, wantsPlayback, !pendingSeek, player.timeControlStatus == .playing else { return }
-                guard !expireSleepIfNeeded() else { return }
+                guard !expireSleepIfNeeded(), !skipOutroIfNeeded() else { return }
                 let current = player.currentTime().seconds
                 guard current.isFinite, current >= 0 else { return }
                 position = current
@@ -494,10 +622,32 @@ final class AudioPlayerManager {
             forName: AVAudioSession.routeChangeNotification, object: session, queue: .main
         ) { [weak self] note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue
-            if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                Task { @MainActor [weak self] in self?.pause() }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                updateAudioOutput()
+                if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { pause() }
             }
         })
+    }
+
+    private func bluetoothPort() -> AVAudioSessionPortDescription? {
+        AVAudioSession.sharedInstance().currentRoute.outputs.first {
+            [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType)
+        }
+    }
+
+    private func updateAudioOutput() {
+        if let bluetooth = bluetoothPort() {
+            audioOutput = AudioOutput(name: bluetooth.portName, symbol: "headphones", bluetoothID: bluetooth.uid)
+        } else if let port = AVAudioSession.sharedInstance().currentRoute.outputs.first {
+            switch port.portType {
+            case .airPlay: audioOutput = AudioOutput(name: port.portName, symbol: "airplay.audio", bluetoothID: nil)
+            case .headphones: audioOutput = AudioOutput(name: "有线耳机", symbol: "headphones", bluetoothID: nil)
+            case .builtInSpeaker, .builtInReceiver:
+                audioOutput = AudioOutput(name: "iPhone 扬声器", symbol: "speaker.wave.2", bluetoothID: nil)
+            default: audioOutput = AudioOutput(name: port.portName, symbol: "speaker.wave.2", bluetoothID: nil)
+            }
+        }
     }
 
     private func handleInterruption(_ type: UInt?, options: UInt) {

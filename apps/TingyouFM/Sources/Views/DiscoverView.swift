@@ -65,6 +65,7 @@ struct DiscoverView: View {
             }
         }
         .task(id: section) {
+            guard feed.page == 0, feed.error == nil else { return }
             let selected = section
             await reload(selected)
         }

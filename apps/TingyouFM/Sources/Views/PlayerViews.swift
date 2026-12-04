@@ -62,7 +62,14 @@ struct FullPlayerView: View {
         if let selection = player.selection {
             ScrollView {
                 VStack(alignment: .leading, spacing: 23) {
-                    HStack {
+                    HStack(spacing: 12) {
+                        let output = player.audioOutput
+                        Label(output.name, systemImage: output.symbol)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(output.bluetoothID == nil ? Color.secondary : ListeningStyle.tint)
+                            .lineLimit(2)
+                            .accessibilityLabel(output.bluetoothID == nil ? "音频输出" : "蓝牙音频设备")
+                            .accessibilityValue(output.name)
                         Spacer()
                         Button("关闭播放器", systemImage: "chevron.down") { dismiss() }
                             .labelStyle(.iconOnly)

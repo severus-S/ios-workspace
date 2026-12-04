@@ -1,17 +1,6 @@
 import Foundation
 import Observation
 
-struct ListeningEntry: Codable, Identifiable, Sendable {
-    let album: Album
-    let lastChapterIdx: Int
-    let lastPositionSec: Double
-    let chapterTitle: String
-    let duration: Double
-    let updatedAt: Date
-    var id: Int64 { album.id }
-    var fraction: Double { duration > 0 ? min(1, lastPositionSec / duration) : 0 }
-}
-
 enum Preference {
     static let appearance = "appearance"
     static let defaultRate = "defaultRate"
@@ -19,6 +8,10 @@ enum Preference {
     static let forward = "forwardSeconds"
     static let descending = "chaptersDescending"
     static let lastAlbum = "lastAlbumId"
+    static let bluetoothAutoplay = "bluetoothAutoplay"
+    static let intro = "introSkipSeconds"
+    static let outro = "outroSkipSeconds"
+    static let segmentOptions = [0, 5, 10, 15, 20, 30, 45, 60, 90]
     static let rates: [Double] = [0.75, 1, 1.25, 1.5, 2, 2.5]
     static let skipOptions = [10, 15, 30, 45, 60]
 
@@ -35,6 +28,8 @@ final class LibraryStore {
         var favorites: [Album] = []
         var history: [ListeningEntry] = []
         var searches: [String] = []
+        var favoriteChanges: [Int64: Date]?
+        var historyRemovals: [Int64: Date]?
     }
 
     private var snapshot = Snapshot()
@@ -67,6 +62,12 @@ final class LibraryStore {
     func isFavorite(_ album: Album) -> Bool { favorites.contains { $0.id == album.id } }
 
     func toggleFavorite(_ album: Album) {
+        if snapshot.favoriteChanges == nil {
+            snapshot.favoriteChanges = Dictionary(snapshot.favorites.enumerated().map {
+                ($0.element.id, Date(timeIntervalSince1970: Double(snapshot.favorites.count - $0.offset)))
+            }, uniquingKeysWith: max)
+        }
+        snapshot.favoriteChanges?[album.id] = .now
         if isFavorite(album) {
             snapshot.favorites.removeAll { $0.id == album.id }
         } else {
@@ -82,12 +83,15 @@ final class LibraryStore {
         )
         snapshot.history.removeAll { $0.id == album.id }
         snapshot.history.insert(entry, at: 0)
+        snapshot.historyRemovals?.removeValue(forKey: album.id)
         UserDefaults.standard.set(String(album.id), forKey: Preference.lastAlbum)
         changed()
     }
 
     func deleteHistory(_ id: Int64) {
         snapshot.history.removeAll { $0.id == id }
+        if snapshot.historyRemovals == nil { snapshot.historyRemovals = [:] }
+        snapshot.historyRemovals?[id] = .now
         if UserDefaults.standard.string(forKey: Preference.lastAlbum) == String(id) {
             UserDefaults.standard.set(latest.map { String($0.id) }, forKey: Preference.lastAlbum)
         }
@@ -104,6 +108,42 @@ final class LibraryStore {
 
     func clearSearches() {
         snapshot.searches = []
+        changed()
+    }
+
+    func cloudSnapshot() -> LibraryCloudSnapshot {
+        var cloud = LibraryCloudSnapshot()
+        for (id, date) in snapshot.favoriteChanges ?? [:] {
+            cloud.favorites[id] = .init(value: nil, updatedAt: date)
+        }
+        for (offset, album) in favorites.enumerated() {
+            let date = snapshot.favoriteChanges?[album.id] ?? Date(timeIntervalSince1970: Double(favorites.count - offset))
+            cloud.favorites[album.id] = .init(value: album, updatedAt: date)
+        }
+        for (id, date) in snapshot.historyRemovals ?? [:] {
+            cloud.history[id] = .init(value: nil, updatedAt: date)
+        }
+        for entry in history {
+            cloud.history[entry.id] = .init(value: entry, updatedAt: entry.updatedAt)
+        }
+        return cloud
+    }
+
+    func mergeCloudSnapshot(_ remote: LibraryCloudSnapshot) {
+        let local = cloudSnapshot()
+        let merged = local.merging(remote)
+        guard merged != local else { return }
+        snapshot.favorites = merged.favorites.values.compactMap { change in
+            change.value.map { (album: $0, date: change.updatedAt) }
+        }.sorted { lhs, rhs in
+            lhs.date == rhs.date ? lhs.album.id < rhs.album.id : lhs.date > rhs.date
+        }.map(\.album)
+        snapshot.favoriteChanges = merged.favorites.mapValues(\.updatedAt)
+        snapshot.history = merged.history.values.compactMap(\.value).sorted { lhs, rhs in
+            lhs.updatedAt == rhs.updatedAt ? lhs.id < rhs.id : lhs.updatedAt > rhs.updatedAt
+        }
+        snapshot.historyRemovals = merged.history.filter { $0.value.value == nil }.mapValues(\.updatedAt)
+        UserDefaults.standard.set(latest.map { String($0.id) }, forKey: Preference.lastAlbum)
         changed()
     }
 
