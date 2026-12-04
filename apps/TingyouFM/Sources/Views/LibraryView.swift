@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct LibraryView: View {
     private enum Shelf: String, CaseIterable, Identifiable {
@@ -210,13 +209,16 @@ struct SettingsView: View {
         .onChange(of: forward) { _, _ in player.updateRemoteCommands() }
         .onChange(of: intro) { _, _ in player.updateSegmentPreferences() }
         .onChange(of: outro) { _, _ in player.updateSegmentPreferences() }
-        .fileImporter(isPresented: $choosesFolder, allowedContentTypes: [.folder]) { result in
-            switch result {
-            case .success(let folder):
-                folderSelectionError = nil
-                Task { await sync.link(folder) }
-            case .failure(let error):
-                folderSelectionError = error.localizedDescription
+        .sheet(isPresented: $choosesFolder) {
+            SyncFolderPicker { folder in
+                if let folder {
+                    sync.link(folder)
+                } else {
+                    folderSelectionError = "系统未返回文件夹。请进入 iCloud Drive 中的一个子文件夹，再点「打开」。"
+                }
+                choosesFolder = false
+            } onCancel: {
+                choosesFolder = false
             }
         }
         .confirmationDialog("停止 iCloud 同步？", isPresented: $confirmsUnlink, titleVisibility: .visible) {
@@ -233,7 +235,7 @@ struct SettingsView: View {
                 LabeledContent("同步文件夹", value: folder)
             }
             if sync.isSyncing {
-                ProgressView("正在同步资料库")
+                ProgressView(sync.lastExchange == nil ? "正在检查文件夹并同步…" : "正在同步资料库…")
             } else if let message = folderSelectionError ?? sync.message {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             } else if let date = sync.lastExchange {
@@ -243,13 +245,16 @@ struct SettingsView: View {
                 Button("立即同步") { Task { await sync.syncNow() } }
                     .disabled(sync.isSyncing)
                 Button("停止同步", role: .destructive) { confirmsUnlink = true }
-            } else {
-                Button("选择 iCloud Drive 文件夹", systemImage: "icloud") { choosesFolder = true }
             }
+            Button(sync.isLinked ? "重新选择同步文件夹" : "选择 iCloud Drive 文件夹", systemImage: "icloud") {
+                folderSelectionError = nil
+                choosesFolder = true
+            }
+            .disabled(sync.isSyncing)
         } header: {
             Text("iCloud 同步")
         } footer: {
-            Text("使用当前 Apple ID 的 iCloud Drive。首次在「文件」中选择 iCloud Drive 文件夹，其他设备选择同一文件夹，即可同步收藏和收听进度。")
+            Text("在「浏览 → iCloud Drive」点进一个文件夹，再点右上角「打开」。回到这里可查看文件夹名称和同步状态。其他设备请选择同一文件夹。")
         }
     }
 

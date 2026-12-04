@@ -35,22 +35,26 @@ final class LibrarySync {
         folderName = UserDefaults.standard.string(forKey: Self.nameKey)
     }
 
-    func link(_ folder: URL) async {
-        guard folder.startAccessingSecurityScopedResource() else {
-            message = SyncError.accessDenied.localizedDescription
+    func link(_ folder: URL) {
+        let didStartAccessing = folder.startAccessingSecurityScopedResource()
+        let data: Data
+        do {
+            data = try folder.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        } catch {
+            if didStartAccessing { folder.stopAccessingSecurityScopedResource() }
+            message = "无法保存文件夹授权。\(error.localizedDescription)"
             return
         }
-        defer { folder.stopAccessingSecurityScopedResource() }
-        do {
-            let data = try folder.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
-            unlink()
-            bookmark = data
-            folderName = folder.lastPathComponent
-            UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
-            UserDefaults.standard.set(folderName, forKey: Self.nameKey)
-            await syncNow()
-        } catch {
-            message = error.localizedDescription
+
+        unlink()
+        bookmark = data
+        folderName = folder.lastPathComponent
+        UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
+        UserDefaults.standard.set(folderName, forKey: Self.nameKey)
+        startSync { local in
+            defer { if didStartAccessing { folder.stopAccessingSecurityScopedResource() } }
+            let snapshot = try Self.exchange(in: folder, local: local)
+            return Exchange(snapshot: snapshot, renewedBookmark: nil)
         }
     }
 
@@ -75,29 +79,44 @@ final class LibrarySync {
 
     func syncNow() async {
         guard let bookmark, worker == nil else { return }
+        let completion = startSync { local in
+            try Self.exchange(bookmark: bookmark, local: local)
+        }
+        await completion.value
+    }
+
+    @discardableResult
+    private func startSync(
+        _ exchange: @escaping @Sendable (LibraryCloudSnapshot) throws -> Exchange
+    ) -> Task<Void, Never> {
         let current = revision
         let local = library.cloudSnapshot()
         isSyncing = true
         message = nil
-        let work = Task.detached(priority: .utility) { try Self.exchange(bookmark: bookmark, local: local) }
+        let work = Task.detached(priority: .utility) { try exchange(local) }
         worker = work
-        defer {
-            if revision == current {
-                isSyncing = false
-                worker = nil
+        return Task { [weak self] in
+            let result = await work.result
+            guard let self, revision == current else { return }
+            worker = nil
+            isSyncing = false
+            switch result {
+            case .success(let exchange):
+                if let renewed = exchange.renewedBookmark {
+                    bookmark = renewed
+                    UserDefaults.standard.set(renewed, forKey: Self.bookmarkKey)
+                }
+                library.mergeCloudSnapshot(exchange.snapshot)
+                lastExchange = .now
+            case .failure(let error):
+                let system = error as NSError
+                if system.domain == NSCocoaErrorDomain &&
+                    [NSFileReadNoPermissionError, NSFileWriteNoPermissionError].contains(system.code) {
+                    message = "当前授权无法读写此文件夹。请重新选择 iCloud Drive 中的一个子文件夹。"
+                } else {
+                    message = "同步未完成。\(error.localizedDescription)"
+                }
             }
-        }
-        do {
-            let result = try await work.value
-            guard revision == current else { return }
-            if let renewed = result.renewedBookmark {
-                self.bookmark = renewed
-                UserDefaults.standard.set(renewed, forKey: Self.bookmarkKey)
-            }
-            library.mergeCloudSnapshot(result.snapshot)
-            lastExchange = .now
-        } catch {
-            if revision == current { message = error.localizedDescription }
         }
     }
 
@@ -117,10 +136,17 @@ final class LibrarySync {
     nonisolated private static func exchange(bookmark: Data, local: LibraryCloudSnapshot) throws -> Exchange {
         try Task.checkCancellation()
         var stale = false
-        let folder = try URL(resolvingBookmarkData: bookmark, options: .withoutUI, relativeTo: nil, bookmarkDataIsStale: &stale)
-        guard folder.startAccessingSecurityScopedResource() else { throw SyncError.accessDenied }
-        defer { folder.stopAccessingSecurityScopedResource() }
-        let renewed = stale ? try folder.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) : nil
+        let folder = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutImplicitStartAccessing],
+                             relativeTo: nil, bookmarkDataIsStale: &stale)
+        let didStartAccessing = folder.startAccessingSecurityScopedResource()
+        defer { if didStartAccessing { folder.stopAccessingSecurityScopedResource() } }
+        let snapshot = try exchange(in: folder, local: local)
+        let renewed = stale ? try folder.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) : nil
+        return Exchange(snapshot: snapshot, renewedBookmark: renewed)
+    }
+
+    nonisolated private static func exchange(in folder: URL, local: LibraryCloudSnapshot) throws -> LibraryCloudSnapshot {
+        try Task.checkCancellation()
         let file = folder.appending(path: "TingyouFM-Library.json", directoryHint: .notDirectory)
         var coordinationError: NSError?
         var result: Result<LibraryCloudSnapshot, Error>?
@@ -129,7 +155,7 @@ final class LibrarySync {
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw SyncError.accessDenied }
-        return try Exchange(snapshot: result.get(), renewedBookmark: renewed)
+        return try result.get()
     }
 
     nonisolated private static func reconcile(file: URL, local: LibraryCloudSnapshot) throws -> LibraryCloudSnapshot {
