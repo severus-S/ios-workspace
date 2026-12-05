@@ -21,6 +21,19 @@ index f8d6bd47e382e09eaa2f3257b216f057572b1595..8b8b48f17c42ad8e86f6809ba6330c5f
  
  TSF 以只读编辑接口获取当前输入框正文，默认最多 1000 字，较长正文按光标前 75%、后 25% 分配，一侧不足时补给另一侧。无法读取或受保护时暂停该次 AI 请求，本地输入继续工作。
  
+diff --git a/docs/INSTALL.md b/docs/INSTALL.md
+index 102cfb79001d873b907808c46a8f2c3dba44b345..6630a8f05bfab6a0928ba1fc2a1ccd68bce04332 100644
+--- a/docs/INSTALL.md
++++ b/docs/INSTALL.md
+@@ -8,7 +8,7 @@
+ 
+ 旧版本的服务、设置及部署入口转发到当前注册的安装目录，原程序保存在各自目录的 `*.legacy.exe` 中。0.1.5 同时修复从 MSIX 程序启动时继承用户目录虚拟化的问题，安装和运行会使用正常桌面的个人目录。退出与部署参数支持引号和尾随空白，设置页显示实际包版本。已打开应用中的旧 DLL 可继续使用，新客户端功能在重新打开应用后生效。
+ 
+-基础输入使用雾凇全拼。空格选择第一项，数字键选择候选；箭头移动或翻页后，本次候选顺序冻结。模型建议从第二位开始更新，本地首选保留。
++基础输入使用雾凇全拼。空格选择第一项，数字键选择候选；箭头移动或翻页后，本次候选顺序冻结。模型建议默认从第二位开始更新。可在「生成设置」开启「云端优先第一候选」，让首条有效建议排到前面，模型失败或超时时自动回退到本地排序。
+ 
+ 包内另含萌娘百科、中文维基百科和中英文 AI 术语补充词库，两套中文方案共用；首次部署需要编译这些词表。独立来源开关和输入示例见源码文档 `docs/LEXICONS.md`，安装包中也附有“词库说明.md”。
+ 
 diff --git a/internal/config/options.go b/internal/config/options.go
 index 03726ddb759cfeee2b76150ffb27fe711961e35c..ec0a398bc628e4fc511e3dd92909b8ef7d5cf7fe 100644
 --- a/internal/config/options.go
@@ -33,6 +46,31 @@ index 03726ddb759cfeee2b76150ffb27fe711961e35c..ec0a398bc628e4fc511e3dd92909b8ef
  	ContextChars      int                        `json:"context_chars"`
  	ScreenEnabled     bool                       `json:"screen_enabled"`
  	ScreenIntervalMS  int                        `json:"screen_interval_ms"`
+diff --git a/internal/config/store_test.go b/internal/config/store_test.go
+index a694a4aa5755a6ef697eb11332ecaec4c0ea250e..3b65f43bbbbbe33ff14bb99274ecedbe268eb185 100644
+--- a/internal/config/store_test.go
++++ b/internal/config/store_test.go
+@@ -15,6 +15,10 @@ func TestSettingsProtectKeyAndRoundTripAllFields(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ 	options := Defaults()
++	if store.View().Options.CloudFirst {
++		t.Fatal("cloud-first ordering must be opt-in")
++	}
++	options.CloudFirst = true
+ 	options.Enabled, options.APIURL, options.Model = true, "http://127.0.0.1:8901/v1", "自由填写的模型"
+ 	options.ModelsURL = "http://127.0.0.1:8901/custom/models"
+ 	options.AllowAssociations = false
+@@ -36,6 +40,9 @@ func TestSettingsProtectKeyAndRoundTripAllFields(t *testing.T) {
+ 	if view.Options.AllowAssociations {
+ 		t.Fatal("disabled associations did not persist")
+ 	}
++	if !view.Options.CloudFirst {
++		t.Fatal("enabled cloud-first ordering did not persist")
++	}
+ 	if err != nil || key != fakeKey || !view.HasKey || view.Options.Model != options.Model || string(view.Options.ExtraBody["reasoning_effort"]) != `"high"` || view.Options.ModelsURL != options.ModelsURL {
+ 		t.Fatalf("round trip failed: err=%v", err)
+ 	}
 diff --git a/internal/model/demo.go b/internal/model/demo.go
 index a76895834c3b7516ea31aca45bbff156ab875f82..c71a0ee51b30fd817df04cbaa5971c5266c244fc 100644
 --- a/internal/model/demo.go
@@ -70,7 +108,7 @@ index a76895834c3b7516ea31aca45bbff156ab875f82..c71a0ee51b30fd817df04cbaa5971c52
  			writeDelta(w, "", "stop")
  			if !responses {
 diff --git a/native/frontend_probe.cpp b/native/frontend_probe.cpp
-index 341c8867ef0ca882de3335786d6c6a6899b7b9c8..ac5cd3882832246ad57fdbb2501b762eada22bec 100644
+index 341c8867ef0ca882de3335786d6c6a6899b7b9c8..0c9904ce3dee6493ea882086c28ff6d59330f0cb 100644
 --- a/native/frontend_probe.cpp
 +++ b/native/frontend_probe.cpp
 @@ -151,6 +151,8 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
@@ -91,7 +129,7 @@ index 341c8867ef0ca882de3335786d6c6a6899b7b9c8..ac5cd3882832246ad57fdbb2501b762e
    // 窗口只在本探针创建的桌面内显示，不切换用户正在使用的桌面。
    ShowWindow(window, SW_SHOWNOACTIVATE); UpdateWindow(window); Sleep(100);
    CaptureWindow(window, data/L"settings-preview.png");
-@@ -414,6 +416,41 @@ int wmain(int argc, wchar_t** argv) {
+@@ -414,6 +416,42 @@ int wmain(int argc, wchar_t** argv) {
      Require(!input.client.RefreshCandidates(), "navigation_did_not_freeze");
      report["checks"].push_back({{"check","navigation_freezes_candidates"},{"candidates",frozen}});
  
@@ -111,6 +149,7 @@ index 341c8867ef0ca882de3335786d6c6a6899b7b9c8..ac5cd3882832246ad57fdbb2501b762e
 +    Require(input.Wait(L"流式") && input.context.cinfo.candies[0].str==L"流式","cloud_first_frontend_native");
 +    const auto second=input.context.cinfo.candies[1].str;
 +    input.Key('2'); Require(input.commit==second && !input.learning_id.empty(),"cloud_first_frontend_second_and_learning");
++    Require(input.client.UpdateLearning(L"undo\t"+input.learning_id+L"\t"),"cloud_first_frontend_undo");
 +
 +    options["model"]="fixture-abort";
 +    save_prediction_options();
@@ -134,7 +173,7 @@ index 341c8867ef0ca882de3335786d6c6a6899b7b9c8..ac5cd3882832246ad57fdbb2501b762e
      input.client.StartSession();input.Read();input.client.FocusIn();
      }
 diff --git a/native/probe.cpp b/native/probe.cpp
-index 604f7cc47d0cab0a5c4f649858173b9346570851..958d84221d0e0bed31894d10210a9bbf99d41945 100644
+index 604f7cc47d0cab0a5c4f649858173b9346570851..8b6c14eefbd9a9afcaa895fa79bec4dc80e9bcde 100644
 --- a/native/probe.cpp
 +++ b/native/probe.cpp
 @@ -4,6 +4,7 @@
@@ -145,17 +184,19 @@ index 604f7cc47d0cab0a5c4f649858173b9346570851..958d84221d0e0bed31894d10210a9bbf
  
  namespace {
  using gray::Json;
-@@ -107,6 +108,43 @@ int wmain(int argc,wchar_t** argv){
+@@ -107,6 +108,48 @@ int wmain(int argc,wchar_t** argv){
    Require(!host.Apply(Response(request,{"刘氏"})),"reply_changed_committed_text");
    Report("space_remains_local",{{"microseconds",std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count()}});
  
 +  host.SetInput("liushi");const auto top_local=host.Candidates();
++  std::string next_local;
++  for(const auto& value:top_local) if(value.text!="流式" && value.text!="流逝") { next_local=value.text; break; }
 +  request=host.PredictRequest("",3000,true,false,true);
 +  Require(host.Apply(Response(request,{},1,"流","partial")) && host.Candidates()[0].text==top_local[0].text,"cloud_first_preview_selectable");
 +  Require(host.Apply(Response(request,{"流式","流逝"},2)),"cloud_first_response_missing");
 +  values=host.Candidates();
 +  Require(values[0].text=="流式" && values[0].kind=="native" && values[0].native_index>=0 &&
-+          values[1].text=="流逝" && values[2].text==top_local[0].text,"cloud_first_native_order_wrong");
++          values[1].text=="流逝" && values[2].text==next_local,"cloud_first_native_order_wrong");
 +  size_t native_count=0;
 +  for(const auto& value:values) if(value.text=="流式") ++native_count;
 +  Require(native_count==1 && host.Space()=="流式","cloud_first_native_space_wrong");
@@ -173,7 +214,10 @@ index 604f7cc47d0cab0a5c4f649858173b9346570851..958d84221d0e0bed31894d10210a9bbf
 +    if(timeout) {
 +      std::this_thread::sleep_for(std::chrono::milliseconds(135));
 +      Require(host.Expire(),"cloud_first_timeout_not_reverted");
-+    } else Require(host.Apply(Response(request,{},2,"",status)),"cloud_first_terminal_not_reverted");
++    } else {
++      const auto carried = std::string(status)=="error" ? std::vector<std::string>{"流式"} : std::vector<std::string>{};
++      Require(host.Apply(Response(request,carried,2,"",status)),"cloud_first_terminal_not_reverted");
++    }
 +    Require(Menu(host.Candidates())==before,"cloud_first_local_order_not_restored");
 +  }
 +
@@ -190,7 +234,7 @@ index 604f7cc47d0cab0a5c4f649858173b9346570851..958d84221d0e0bed31894d10210a9bbf
    Require(host.FinishAndExportLearning(exported)>0,"learning_export_empty");
    std::ifstream file(exported,std::ios::binary);const std::string learned((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());
 diff --git a/native/rime_host.cpp b/native/rime_host.cpp
-index 0bf5af0b92553c6de4e676de8c262ce92c2f56ea..31b997017b4f9a8320853e36ad93844426a7b754 100644
+index 0bf5af0b92553c6de4e676de8c262ce92c2f56ea..87d33c331324d22da3dbc23208c8406f5a4d4c28 100644
 --- a/native/rime_host.cpp
 +++ b/native/rime_host.cpp
 @@ -93,6 +93,7 @@ std::vector<Candidate> RimeHost::Candidates() {
@@ -237,7 +281,7 @@ index 0bf5af0b92553c6de4e676de8c262ce92c2f56ea..31b997017b4f9a8320853e36ad938444
  bool RimeHost::Apply(const Json& response) {
    CheckThread();
    try {
-@@ -165,6 +185,10 @@ bool RimeHost::Apply(const Json& response) {
+@@ -165,9 +185,17 @@ bool RimeHost::Apply(const Json& response) {
      const auto status = response.value("status", "");
      if (status != "ok" && status != "partial" && status != "error") return false;
      const auto suggestions = response.value("suggestions", Json::array());
@@ -247,8 +291,16 @@ index 0bf5af0b92553c6de4e676de8c262ce92c2f56ea..31b997017b4f9a8320853e36ad938444
 +    }
      const int sequence = response.value("sequence", 0);
      if (!suggestions.is_array() || suggestions.size() > 8 || sequence < last_sequence_ || suggestions.size() < accepted_suggestions_.size()) return false;
-     if (sequence == last_sequence_ && revision_ == last_applied_revision_) return false;
-@@ -193,10 +217,11 @@ bool RimeHost::Apply(const Json& response) {
+-    if (sequence == last_sequence_ && revision_ == last_applied_revision_) return false;
++    if (sequence == last_sequence_ && revision_ == last_applied_revision_) {
++      // 缓存响应的终态可以和最后一条增量共用序号。
++      if (cloud_first_ && status == "ok" && suggestions == accepted_suggestions_) active_ = nullptr;
++      return false;
++    }
+     for (size_t i = 0; i < accepted_suggestions_.size(); ++i) {
+       if (suggestions[i] != accepted_suggestions_[i]) return false;
+     }
+@@ -193,10 +221,11 @@ bool RimeHost::Apply(const Json& response) {
      // 预览独立于可选候选，完整行才参与本地匹配和选词。
      if (!suggestions.empty() || status != "partial") api_->set_property(session_, "gray_prediction", payload.str().c_str());
      const auto after = Candidates();
