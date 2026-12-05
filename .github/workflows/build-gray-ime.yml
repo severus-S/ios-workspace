@@ -1,0 +1,66 @@
+name: Build Gray-IME for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/gray-ime-build]
+    paths: [.github/workflows/build-gray-ime.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Preserve upstream line endings
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - name: Check out the Gray-IME 0.1.5 source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Komeiji-Shiki/Gray-IME
+          ref: b6da1f6e9210d22fd65ab2ebfad969230b19b6dc
+          path: gray-ime
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.25.11'
+          cache: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+
+      - name: Build, test, and check the installer
+        working-directory: gray-ime
+        shell: pwsh
+        run: |
+          $env:Path = "$env:ProgramFiles\7-Zip;$env:Path"
+          Get-Command 7z -ErrorAction Stop | Out-Null
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.ATL Microsoft.VisualStudio.Component.Windows11SDK.26100 -property installationPath
+          if (-not $visualStudio) { throw 'Visual Studio with x86/x64 tools, ATL, and Windows SDK 26100 was not found.' }
+          python -m pip install -r requirements-build.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\scripts\build-preview.ps1
+          . .\scripts\dev-env.ps1
+          go test ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $package = 'release/Gray-IME-0.1.5'
+          foreach ($file in @('install.cmd', 'grayime.dll', 'grayimex64.dll', 'manifest.json')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $package $file) -PathType Leaf)) {
+              throw "Missing installer file: $file"
+            }
+          }
+
+      - name: Upload the Windows installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Gray-IME-0.1.5-windows-x64
+          path: gray-ime/release/Gray-IME-0.1.5/
+          retention-days: 3
+          if-no-files-found: error
