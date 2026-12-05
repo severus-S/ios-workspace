@@ -38,6 +38,12 @@ jobs:
       - name: Build, test, and check the installer
         working-directory: gray-ime
         shell: pwsh
+        env:
+          # The Gray-IME patch stays LF. Git must normalize the CRLF upstream
+          # Weasel source when applying it.
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'true'
         run: |
           $env:Path = "$env:ProgramFiles\7-Zip;$env:Path"
           Get-Command 7z -ErrorAction Stop | Out-Null
