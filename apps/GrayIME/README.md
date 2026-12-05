@@ -13,7 +13,7 @@
 
 ## 工程与数据
 
-`GrayIME.xcodeproj` 包含 SwiftUI 主 App 和 UIKit Keyboard Extension。主 App 和扩展通过 App Groups 共享配置，通过 Keychain Sharing 共享 API Key。键盘保留独立的离线资源，完全访问关闭时仍可输入。
+`GrayIME.xcodeproj` 包含 SwiftUI 主 App 和 UIKit Keyboard Extension。主 App 和扩展通过 App Groups 共享配置，通过同一 App Group 的钥匙串访问组共享 API Key。键盘保留独立的离线资源，完全访问关闭时仍可输入。
 
 本地引擎采用雾凇拼音 `t9` 方案的标准数字映射，使用 8105 字表和带拼音的基础词条。构建时生成只读数字索引，查询用内存映射、二分查找和词频排序，支持精确读音、多字词、末音节前缀与短词组合。它没有嵌入 librime，也没有使用 librime Lua、个性学习、全量词库或所有模糊音变体。
 
@@ -33,13 +33,13 @@ Windows Gray-IME 使用 Windows TSF/Weasel、Rime 和流式模型候选。本项
 ### 有 Xcode 的 Mac
 
 1. 打开 `GrayIME.xcodeproj`。在两个 target 的「Signing & Capabilities」选择同一可为 App Groups 签名的 Team。Apple Developer 账号为两个显式 Bundle ID 开启同一个 App Group。
-2. Host Bundle ID 为 `com.sjx13.ios.grayime`，扩展为 `com.sjx13.ios.grayime.keyboard`。共享 App Group 为 `group.com.sjx13.ios.grayime`，Keychain Access Group 为 `$(AppIdentifierPrefix)com.sjx13.ios.grayime.shared`。若你不能注册这些 ID，统一替换工程配置、两份 plist、签名文件和 `SharedStorage.swift`，保留宿主与扩展的 ID 前缀关系。
-3. 选择 **GrayIME** scheme 和已连接且已开启开发者模式的 iPhone，再 Run。两个 target 必须签名一致，签名后核对二者的 App Group 和 Keychain Sharing 权限均保留。普通 Personal Team 账号的 App Groups 能力受限，以 Xcode 和描述文件检查结果为准。
+2. Host Bundle ID 为 `com.sjx13.ios.grayime`，扩展为 `com.sjx13.ios.grayime.keyboard`。共享 App Group 为 `group.com.sjx13.ios.grayime`。钥匙串直接使用同一个 App Group 作为访问组。若你不能注册这些 ID，统一替换工程配置、签名文件和 `SharedStorage.swift`，保留宿主与扩展的 ID 前缀关系。
+3. 选择 **GrayIME** scheme 和已连接且已开启开发者模式的 iPhone，再 Run。两个 target 必须签名一致，签名后核对二者持有相同的 App Group 权限。普通 Personal Team 账号的 App Groups 能力受限，以 Xcode 和描述文件检查结果为准。
 4. 按「使用」的方法启用键盘。API 测试能通时仍需在另一个输入框中验证扩展读取设置和系统完全访问权限。
 
 ### 通过本项目 Actions 产物
 
-现有 `build-ios.yml` 可构建 arm64 Host 与内嵌的 `.appex`。下载得到的是 unsigned IPA，需分别正确签名宿主和扩展才能安装。若签名器自动移除扩展或 App Groups/Keychain 权限，完整输入法功能无法验收。用支持扩展签名及正确描述文件的方式安装，优先从 Xcode 直接部署。
+现有 `build-ios.yml` 可构建 arm64 Host 与内嵌的 `.appex`。下载得到的是 unsigned IPA，需分别正确签名宿主和扩展才能安装。若签名器自动移除扩展或 App Groups 权限，完整输入法功能无法验收。用支持扩展签名及正确描述文件的方式安装，优先从 Xcode 直接部署。
 
 签名、安装和续签的状态需要设备证据确认。macOS 可用 `codesign -d --entitlements :- 路径` 检查已签名的 App 和其 `PlugIns/GrayIMEKeyboard.appex`，再用 `security cms -D -i embedded.mobileprovision` 检查双方描述文件。账号无需把密钥交给构建环境。
 

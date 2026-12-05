@@ -36,7 +36,7 @@ struct SharedStorage {
     }
 
     func readKey() throws -> String {
-        var query = try keychainQuery()
+        var query = keychainQuery()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var output: CFTypeRef?
@@ -47,7 +47,7 @@ struct SharedStorage {
     }
 
     func saveKey(_ key: String) throws {
-        let query = try keychainQuery()
+        let query = keychainQuery()
         if key.isEmpty {
             let status = SecItemDelete(query as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.lockedKeychain(status) }
@@ -73,16 +73,12 @@ struct SharedStorage {
         try saveKey("")
     }
 
-    private func keychainQuery() throws -> [String: Any] {
-        guard let group = Bundle.main.object(forInfoDictionaryKey: "GraySharedKeychainGroup") as? String,
-              group.hasSuffix(".com.sjx13.ios.grayime.shared"), !group.contains("$(") else {
-            throw Failure.missingGroup
-        }
+    private func keychainQuery() -> [String: Any] {
         return [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainIdentifier,
             kSecAttrAccount as String: keychainAccount,
-            kSecAttrAccessGroup as String: group
+            kSecAttrAccessGroup as String: Self.appGroup
         ]
     }
 }

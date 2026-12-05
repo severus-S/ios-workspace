@@ -4,8 +4,6 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>zh-Hans</string>
-    <key>GraySharedKeychainGroup</key>
-    <string>$(AppIdentifierPrefix)com.sjx13.ios.grayime.shared</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>
