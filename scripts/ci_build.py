@@ -21,6 +21,8 @@ def main():
     assert platform.system() == 'Darwin', 'Xcode build requires macOS; use GitHub Actions from Windows'
     folder, c = config(a.app)
     project = generate(a.app)
+    if c.get('testPackage'):
+        run(['swift', 'test', '--package-path', folder])
     work = ROOT / 'build' / a.app
     out = ROOT / 'artifacts' / a.app
     out.mkdir(parents=True, exist_ok=True)
@@ -47,7 +49,7 @@ def main():
     ipa = out / f'{a.app}-unsigned.ipa'
     ipa.unlink(missing_ok=True)
     run(['ditto', '-c', '-k', '--keepParent', payload, ipa])
-    result = validate(ipa, c['bundleId'])
+    result = validate(ipa, c['bundleId'], keyboard=c.get('keyboardExtension', False))
     result.update(commit=os.environ.get('GITHUB_SHA', ''), runId=os.environ.get('GITHUB_RUN_ID', ''), unsignedBuild=True, validation='structure/plist/Mach-O/codesign unsigned check; installation not tested')
     (out / 'manifest.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     (out / 'SHA256SUMS').write_text(f"{result['sha256']}  {ipa.name}\n", encoding='utf-8')

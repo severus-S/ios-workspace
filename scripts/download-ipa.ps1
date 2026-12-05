@@ -30,7 +30,9 @@ foreach ($run in $runs) {
     $config = Get-Content (Join-Path $script:Root "apps/$App/app.json") -Raw | ConvertFrom-Json
     if ($manifest.commit -ne $status.headSha -or [string]$manifest.runId -ne [string]$id) { throw 'Manifest provenance mismatch.' }
     if ((Get-FileHash $ipa.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.sha256) { throw 'IPA checksum mismatch.' }
-    Invoke-Checked python @("$PSScriptRoot/validate_ipa.py", $ipa.FullName, '--bundle-id', $config.bundleId)
+    $validateArgs = @("$PSScriptRoot/validate_ipa.py", $ipa.FullName, '--bundle-id', $config.bundleId)
+    if ($config.keyboardExtension) { $validateArgs += '--keyboard' }
+    Invoke-Checked python $validateArgs
     $ready = Join-Path $script:Root "artifacts/latest/$App"
     New-Item -ItemType Directory -Path $ready -Force | Out-Null
     Copy-Item -LiteralPath $ipa.FullName -Destination (Join-Path $ready $ipa.Name) -Force
