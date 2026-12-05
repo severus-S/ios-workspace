@@ -2,7 +2,7 @@ import UIKit
 
 enum KeyAction {
     case digit(String), insert(String), delete, space, enter, globe
-    case chinese, english, symbols, shift
+    case chinese, english, symbols, shift, pinyin
 }
 
 struct KeySpec {
@@ -35,7 +35,9 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
     private let strip = UIScrollView()
     private let candidates = UIStackView()
     private let rows = UIStackView()
+    private let footer = UIView()
     private let reading = UIButton(type: .system)
+    private weak var pinyinButton: UIButton?
     private let mark = UIImageView(image: UIImage(systemName: "sparkle"))
     private let separator = UIView()
     private var frozen = false
@@ -45,7 +47,7 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .systemGray5
-        directionalLayoutMargins = .init(top: 3, leading: 6, bottom: 4, trailing: 6)
+        directionalLayoutMargins = .init(top: 23, leading: 7, bottom: 4, trailing: 7)
 
         rows.axis = .vertical
         rows.distribution = .fillEqually
@@ -88,7 +90,7 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
         strip.setContentHuggingPriority(.defaultLow, for: .horizontal)
         separator.backgroundColor = .separator
 
-        let content = UIStackView(arrangedSubviews: [bar, separator, rows])
+        let content = UIStackView(arrangedSubviews: [bar, separator, rows, footer])
         content.axis = .vertical
         content.spacing = 4
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -101,6 +103,7 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
             content.topAnchor.constraint(equalTo: margins.topAnchor),
             content.bottomAnchor.constraint(equalTo: margins.bottomAnchor),
             bar.heightAnchor.constraint(equalToConstant: 44),
+            footer.heightAnchor.constraint(equalToConstant: 46),
             strip.heightAnchor.constraint(equalTo: bar.heightAnchor),
             reading.widthAnchor.constraint(equalToConstant: 55),
             reading.heightAnchor.constraint(equalToConstant: 40),
@@ -122,7 +125,7 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
         lastVersion = version
         mark.isHidden = !ranked
         mark.isAccessibilityElement = ranked
-        reading.isHidden = digits.isEmpty
+        reading.isHidden = true
         reading.setTitle(chosenPinyin ?? digits, for: .normal)
         reading.accessibilityLabel = "当前拼音或按键 \(chosenPinyin ?? digits)"
         reading.accessibilityHint = "打开拼音筛选"
@@ -137,6 +140,7 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
             }
         }
         reading.menu = UIMenu(title: "选择拼音", children: pinyinActions)
+        pinyinButton?.menu = reading.menu
 
         candidates.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if values.isEmpty {
@@ -169,6 +173,13 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
 
     func renderKeys(_ layout: [[KeySpec]]) {
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        footer.subviews.forEach { $0.removeFromSuperview() }
+        pinyinButton = nil
+        if layout.count == 4, layout[3].first?.title == "选拼音" {
+            renderChineseGrid(layout)
+            return
+        }
+        footer.isHidden = true
         for specs in layout {
             let row = UIStackView()
             row.distribution = .fill
@@ -189,6 +200,84 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
                 }
             }
         }
+    }
+
+    private func renderChineseGrid(_ layout: [[KeySpec]]) {
+        footer.isHidden = false
+        let grid = UIStackView()
+        grid.axis = .vertical
+        grid.distribution = .fillEqually
+        grid.spacing = 6
+        rows.addArrangedSubview(grid)
+
+        var cells: [[UIView]] = []
+        for rowNumber in 0..<4 {
+            let row = UIStackView()
+            row.spacing = 6
+            row.distribution = .fill
+            grid.addArrangedSubview(row)
+            var current: [UIView] = []
+            for column in 0..<5 {
+                let cell: UIView
+                if rowNumber == 3 && column == 3 { continue }
+                if rowNumber >= 2 && (column == 0 || column == 4) {
+                    cell = UIView()
+                } else if rowNumber == 3 && column == 2 {
+                    cell = makeKey(layout[3][1])
+                } else {
+                    let index = rowNumber == 3 ? 0 : column
+                    cell = makeKey(layout[rowNumber][index])
+                }
+                row.addArrangedSubview(cell)
+                current.append(cell)
+                if rowNumber == 3 && column == 2 {
+                    cell.widthAnchor.constraint(equalTo: cells[0][0].widthAnchor, multiplier: 2, constant: 6).isActive = true
+                } else if let reference = cells.first?.first ?? current.first, cell !== reference {
+                    cell.widthAnchor.constraint(equalTo: reference.widthAnchor).isActive = true
+                }
+            }
+            cells.append(current)
+        }
+
+        for (spec, column) in [(layout[2][0], 0), (layout[2][4], 4)] {
+            let button = makeKey(spec)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            grid.addSubview(button)
+            NSLayoutConstraint.activate([
+                button.leadingAnchor.constraint(equalTo: cells[2][column].leadingAnchor),
+                button.trailingAnchor.constraint(equalTo: cells[2][column].trailingAnchor),
+                button.topAnchor.constraint(equalTo: cells[2][column].topAnchor),
+                button.bottomAnchor.constraint(equalTo: cells[3][column == 0 ? 0 : 3].bottomAnchor)
+            ])
+        }
+
+        let globe = UIButton(type: .system)
+        globe.setImage(UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: 23)), for: .normal)
+        globe.tintColor = .label
+        globe.accessibilityLabel = "切换键盘"
+        onGlobe?(globe)
+        globe.translatesAutoresizingMaskIntoConstraints = false
+        footer.addSubview(globe)
+        NSLayoutConstraint.activate([
+            globe.leadingAnchor.constraint(equalTo: footer.leadingAnchor),
+            globe.topAnchor.constraint(equalTo: footer.topAnchor),
+            globe.bottomAnchor.constraint(equalTo: footer.bottomAnchor),
+            globe.widthAnchor.constraint(equalTo: cells[0][0].widthAnchor)
+        ])
+    }
+
+    private func makeKey(_ spec: KeySpec) -> KeyButton {
+        let button = KeyButton(spec: spec)
+        switch spec.action {
+        case .globe: onGlobe?(button)
+        case .pinyin:
+            button.showsMenuAsPrimaryAction = true
+            button.menu = reading.menu
+            pinyinButton = button
+        default:
+            button.addAction(UIAction { [weak self] _ in self?.onKey?(spec.action) }, for: .primaryActionTriggered)
+        }
+        return button
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

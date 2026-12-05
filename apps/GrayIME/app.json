@@ -2,8 +2,9 @@
   "name": "GrayIME",
   "displayName": "Gray-IME",
   "bundleId": "com.sjx13.ios.grayime",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "deploymentTarget": "17.0",
   "testPackage": true,
-  "keyboardExtension": true
+  "keyboardExtension": true,
+  "buildNumber": 14
 }

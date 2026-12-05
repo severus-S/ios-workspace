@@ -29,7 +29,7 @@ final class KeyboardController: UIInputViewController {
         }
         layout.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(layout)
-        let height = view.heightAnchor.constraint(equalToConstant: 259)
+        let height = view.heightAnchor.constraint(equalToConstant: 328)
         height.priority = .init(999)
         height.isActive = true
         keyboardHeight = height
@@ -75,9 +75,10 @@ final class KeyboardController: UIInputViewController {
         let width = view.bounds.width
         let orientation = view.window?.windowScene?.interfaceOrientation
         let landscape = orientation?.isLandscape == true || width >= 560
-        let contentHeight: CGFloat = landscape ? 209 : (width >= 410 ? 270 : 259)
+        let contentHeight: CGFloat = landscape ? 238 : (width >= 410 ? 338 : 328)
         let total = contentHeight + view.safeAreaInsets.bottom
         if keyboardHeight?.constant != total { keyboardHeight?.constant = total }
+        layout.directionalLayoutMargins = .init(top: landscape ? 4 : 23, leading: 7, bottom: 4, trailing: 7)
         synchronizeTraits()
     }
 
@@ -161,6 +162,7 @@ final class KeyboardController: UIInputViewController {
         case .shift:
             shifted.toggle()
             renderKeys()
+        case .pinyin: break
         case .globe: break
         }
     }
