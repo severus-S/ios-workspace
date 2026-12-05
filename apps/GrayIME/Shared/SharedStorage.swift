@@ -9,7 +9,14 @@ struct SharedStorage {
         var errorDescription: String? {
             switch self {
             case .missingGroup: return "共享容器不可用，请检查主应用和键盘的 App Groups 签名。"
-            case .lockedKeychain: return "无法访问共享钥匙串，请检查签名权限与设备解锁状态。"
+            case .lockedKeychain(let status):
+                if status == errSecMissingEntitlement {
+                    return "签名缺少 Gray-IME 共享组权限（\(status)）。请检查主应用与键盘扩展的 App Groups 描述文件。"
+                }
+                if status == errSecInteractionNotAllowed {
+                    return "钥匙串暂不可用（\(status)）。请先解锁设备，再打开 Gray-IME。"
+                }
+                return "共享钥匙串访问失败（\(status)）。请检查签名和设备状态。"
             }
         }
     }

@@ -57,3 +57,7 @@ SHA256：`b4ad77ff7fdd0171862df5bd0be0053ecc71c71a0b20a665f7f33691a2e3f886`。
 
 针对用户提供的系统中文九键截图完成五列与跨行按键布局。Windows 上运行工作区自测 4/4，14 个 Swift 文件语法树解析通过。GitHub Actions Run 47541151583 使用 Xcode 完成编译，9 项 Swift 测试通过。已下载并检查 0.1.1 (14) 未签名 IPA，来源提交 35aba523b280543da47bf3a5728fc4e75ac3b8e4，SHA-256 为 `c4ab17399cad6d6e89e0744d08b4e651447719b662180659552f21006a954bdd`。IPA 内的键盘扩展和离线词库通过结构检查。签名、安装以及同机截图叠加仍待真机验证。 [构建记录](https://github.com/severus-S/ios-workspace/actions/runs/47541151583)
 
+### 2026-12-06 Gray-IME for iOS 0.1.2 (15)
+
+钥匙串错误提示改为显示系统 OSStatus。Windows 工作区自测 4/4 通过。安装包的 App Groups 签名仍待核对，手机错误码与签名方式仍待确认。
+
