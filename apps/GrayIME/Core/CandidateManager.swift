@@ -49,8 +49,4 @@ final class CandidateManager {
         candidates = reordered.compactMap { byText[$0] } + Array(originals.dropFirst(reordered.count))
         return true
     }
-
-    func restoreLocal() {
-        candidates = originals
-    }
 }

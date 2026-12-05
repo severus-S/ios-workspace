@@ -4,10 +4,11 @@
 000000000000000000000001 = {isa = PBXProject; buildConfigurationList = 000000000000000000000008; compatibilityVersion = "Xcode 14.0"; mainGroup = 000000000000000000000002; productRefGroup = 000000000000000000000003; projectDirPath = ""; targets = (000000000000000000000004,000000000000000000000014,); };
 000000000000000000000002 = {isa = PBXGroup; children = (000000000000000000000064,000000000000000000000066,000000000000000000004E20,000000000000000000004E22,000000000000000000004E24,000000000000000000004E26,000000000000000000004E28,000000000000000000004E2A,0000000000000000000055F0,0000000000000000000055F2,0000000000000000000055F4,000000000000000000005DC0,000000000000000000005DC2,000000000000000000000003,); sourceTree = "<group>"; };
 000000000000000000000003 = {isa = PBXGroup; children = (000000000000000000000005,000000000000000000000015,); name = Products; sourceTree = "<group>"; };
-000000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000009; buildPhases = (000000000000000000000006, 000000000000000000000007,00000000000000000000001A,); buildRules = (); dependencies = (00000000000000000000001C,); name = "GrayIME"; productName = "GrayIME"; productReference = 000000000000000000000005; productType = "com.apple.product-type.application"; };
+000000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000009; buildPhases = (000000000000000000000006, 000000000000000000000007, 00000000000000000000000C,00000000000000000000001A,); buildRules = (); dependencies = (00000000000000000000001C,); name = "GrayIME"; productName = "GrayIME"; productReference = 000000000000000000000005; productType = "com.apple.product-type.application"; };
 000000000000000000000005 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = "GrayIME.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 000000000000000000000006 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000065,000000000000000000000067,000000000000000000004E21,000000000000000000004E23,000000000000000000004E25,000000000000000000004E27,000000000000000000004E29,000000000000000000004E2B,); runOnlyForDeploymentPostprocessing = 0; };
 000000000000000000000007 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+00000000000000000000000C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (,); runOnlyForDeploymentPostprocessing = 0; };
 000000000000000000000008 = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000000A,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 000000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000000B,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 00000000000000000000000A = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; }; name = Release; };
@@ -17,10 +18,10 @@
         IPHONEOS_DEPLOYMENT_TARGET = 17.0; TARGETED_DEVICE_FAMILY = 1;
         SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-O";
         GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = "Gray-IME";
-        INFOPLIST_KEY_UILaunchScreen_Generation = YES;
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
         INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
         MARKETING_VERSION = 0.1.0; CURRENT_PROJECT_VERSION = 1;
+        INFOPLIST_KEY_UILaunchScreen_Generation = YES;
         INFOPLIST_FILE = "Info.plist";}; name = Release; };
 000000000000000000000064 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/App.swift"; sourceTree = "<group>"; };
 000000000000000000000065 = {isa = PBXBuildFile; fileRef = 000000000000000000000064; };

@@ -216,7 +216,7 @@ final class KeyboardController: UIInputViewController {
 
     private var isEligibleField: Bool {
         let sensitive: [UITextContentType] = [.password, .newPassword, .oneTimeCode, .creditCardNumber]
-        if let type = textDocumentProxy.textContentType, sensitive.contains(type) { return false }
+        if let type = textDocumentProxy.textContentType ?? nil, sensitive.contains(type) { return false }
         return textDocumentProxy.isSecureTextEntry != true
     }
 

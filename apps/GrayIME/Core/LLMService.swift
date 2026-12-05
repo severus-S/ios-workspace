@@ -4,6 +4,12 @@ import FoundationNetworking
 #endif
 
 struct LLMService: Sendable {
+    private let protocolClasses: [AnyClass]
+
+    init(protocolClasses: [AnyClass] = []) {
+        self.protocolClasses = protocolClasses
+    }
+
     enum Failure: LocalizedError, Equatable {
         case configuration
         case status(Int)
@@ -75,6 +81,9 @@ struct LLMService: Sendable {
         if !key.isEmpty { request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
 
         let sessionConfig = URLSessionConfiguration.ephemeral
+        if !protocolClasses.isEmpty {
+            sessionConfig.protocolClasses = protocolClasses
+        }
         sessionConfig.urlCache = nil
         sessionConfig.httpCookieStorage = nil
         sessionConfig.urlCredentialStorage = nil

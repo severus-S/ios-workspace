@@ -40,7 +40,7 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
     private let separator = UIView()
     private var frozen = false
     private var lastVersion: UInt64?
-    var acceptsReordering: Bool { !frozen && !strip.isTracking && !strip.isDecelerating && !UIAccessibility.isVoiceOverRunning }
+    var acceptsReordering: Bool { !frozen && !strip.isTracking && !strip.isDecelerating }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -148,7 +148,7 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
             candidates.addArrangedSubview(hint)
         }
         for (index, value) in values.enumerated() {
-            let button = UIButton(type: .system)
+            let button = CandidateButton()
             let size = min(24, UIFontMetrics(forTextStyle: .title3).scaledValue(for: 19))
             var configuration = UIButton.Configuration.plain()
             configuration.contentInsets = .init(top: 0, leading: 9, bottom: 0, trailing: 9)
@@ -159,6 +159,7 @@ final class KeyboardUI: UIView, UIScrollViewDelegate {
             button.configuration = configuration
             button.accessibilityLabel = value.text
             button.accessibilityHint = value.pinyin
+            button.onFocus = { [weak self] in self?.frozen = true }
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             button.addAction(UIAction { [weak self] _ in self?.frozen = true }, for: .touchDown)
             button.addAction(UIAction { [weak self] _ in self?.onCandidate?(value.text, version) }, for: .primaryActionTriggered)
@@ -242,5 +243,14 @@ private final class KeyButton: UIButton {
         configuration.baseBackgroundColor = isHighlighted ? fill.withAlphaComponent(0.58) : fill
         configuration.baseForegroundColor = ink
         self.configuration = configuration
+    }
+}
+
+private final class CandidateButton: UIButton {
+    var onFocus: (() -> Void)?
+
+    override func accessibilityElementDidBecomeFocused() {
+        super.accessibilityElementDidBecomeFocused()
+        onFocus?()
     }
 }

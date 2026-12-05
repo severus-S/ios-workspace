@@ -29,8 +29,20 @@ struct ContentView: View {
                 }
 
                 Section {
-                    Toggle("AI 候选排序", isOn: $config.aiEnabled)
-                    Toggle("允许发送光标前后文字", isOn: $config.allowContext)
+                    Toggle("AI 候选排序", isOn: Binding(
+                        get: { config.aiEnabled },
+                        set: { enabled in
+                            config.aiEnabled = enabled
+                            if !enabled && applied.aiEnabled { stopAI() }
+                        }
+                    ))
+                    Toggle("允许发送光标前后文字", isOn: Binding(
+                        get: { config.allowContext },
+                        set: { allowed in
+                            config.allowContext = allowed
+                            if !allowed && applied.allowContext { stopSendingContext() }
+                        }
+                    ))
                     Toggle("显示 AI 排序标记", isOn: $config.showAIMark)
                     if applied.aiEnabled {
                         Button("立即关闭 AI", role: .destructive, action: stopAI)
@@ -106,6 +118,8 @@ struct ContentView: View {
                     .accessibilityLabel("Temperature")
                 Stepper("Max Tokens  \(config.maxTokens)", value: $config.maxTokens, in: 64...8192, step: 64)
                 Stepper("请求超时  \(config.timeout.formatted()) 秒", value: $config.timeout, in: 0.5...20, step: 0.5)
+                Text("System Prompt")
+                    .font(.subheadline)
                 TextEditor(text: $config.systemPrompt)
                     .frame(minHeight: 155)
                     .accessibilityLabel("System Prompt")
@@ -189,14 +203,27 @@ struct ContentView: View {
         testing = nil
         var disabled = applied
         disabled.aiEnabled = false
-        disabled.allowContext = false
         do {
             try storage.save(disabled)
             applied = disabled
             config.aiEnabled = false
-            config.allowContext = false
             report("AI 已关闭。")
-        } catch { report(error.localizedDescription, error: true) }
+        } catch {
+            config.aiEnabled = applied.aiEnabled
+            report(error.localizedDescription, error: true)
+        }
+    }
+
+    private func stopSendingContext() {
+        var privateProfile = applied
+        privateProfile.allowContext = false
+        do {
+            try storage.save(privateProfile)
+            applied = privateProfile
+        } catch {
+            config.allowContext = applied.allowContext
+            report(error.localizedDescription, error: true)
+        }
     }
 
     private func reset() {
