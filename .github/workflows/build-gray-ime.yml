@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/gray-ime-build]
-    paths: [.github/workflows/build-gray-ime.yml]
+    paths: [.github/workflows/build-gray-ime.yml, ci/gray-ime-ai-top1.patch]
 
 permissions:
   contents: read
@@ -18,6 +18,12 @@ jobs:
         shell: pwsh
         run: git config --global core.autocrlf false
 
+      - name: Check out the build changes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: build-input
+          persist-credentials: false
+
       - name: Check out the Gray-IME 0.1.5 source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -25,6 +31,11 @@ jobs:
           ref: b6da1f6e9210d22fd65ab2ebfad969230b19b6dc
           path: gray-ime
           persist-credentials: false
+
+      - name: Apply the AI Top-1 source changes
+        working-directory: gray-ime
+        shell: pwsh
+        run: git apply --whitespace=error ../build-input/ci/gray-ime-ai-top1.patch
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
@@ -53,20 +64,31 @@ jobs:
           python -m pip install -r requirements-build.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & .\scripts\build-preview.ps1
-          . .\scripts\dev-env.ps1
-          go test ./...
+          & .\scripts\test.ps1
+          & .\scripts\test-frontend.ps1
+          & .\scripts\test-frontend.ps1 -Responses -EmojiOnly
+          $version = (Get-Content -Raw VERSION).Trim()
+          $package = (Resolve-Path "release/Gray-IME-$version").Path
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          & $compiler "/DPackageDirectory=$package" "/DPackageVersion=$version" scripts\installer.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $package = 'release/Gray-IME-0.1.5'
-          foreach ($file in @('install.cmd', 'grayime.dll', 'grayimex64.dll', 'manifest.json')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $package $file) -PathType Leaf)) {
-              throw "Missing installer file: $file"
-            }
-          }
+          if (-not (Test-Path -LiteralPath "release/Gray-IME-$version-Setup-x64.exe")) { throw 'Setup executable was not produced.' }
 
       - name: Upload the Windows installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Gray-IME-0.1.5-windows-x64
-          path: gray-ime/release/Gray-IME-0.1.5/
+          name: Gray-IME-AI-Top-1-Setup-x64
+          path: gray-ime/release/Gray-IME-*-Setup-x64.exe
           retention-days: 3
           if-no-files-found: error
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Gray-IME-AI-Top-1-test-reports
+          path: |
+            gray-ime/runtime/probe-*/report.jsonl
+            gray-ime/runtime/frontend-*/frontend-report.json
+            gray-ime/runtime/frontend-*/settings-generation.png
+          retention-days: 3

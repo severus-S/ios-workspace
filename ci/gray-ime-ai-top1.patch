@@ -1,0 +1,593 @@
+diff --git a/VERSION b/VERSION
+index 9faa1b7a7339db85692f91ad4b922554624a3ef7..c946ee6160c206cd4cb88cda26cb6e6b6aa6ff52 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-0.1.5
++0.1.6
+diff --git a/docs/DEVELOPMENT.md b/docs/DEVELOPMENT.md
+index f8d6bd47e382e09eaa2f3257b216f057572b1595..8b8b48f17c42ad8e86f6809ba6330c5f70edf825 100644
+--- a/docs/DEVELOPMENT.md
++++ b/docs/DEVELOPMENT.md
+@@ -59,9 +59,9 @@ Rime 操作由服务端所属线程执行。网络线程只返回结果，不直
+ 
+ 模型只输出每行一个候选文本。未完成行作为不可选择的预览；完整行通过校验后逐步应用。本地保留候选原生身份和真实覆盖范围，不能用汉字长度或显示文本推测索引。推荐已有词时保留其原生候选，临时新词在最后的过滤阶段加入。
+ 
+-第一位保持本地首选，其余未被推荐的本地候选保留相对顺序。用户导航、翻页或提交后冻结当前可见列表。TSF 在活动输入会话中获取异步结果，使展示顺序与数字选词一致。
++默认保持本地首选，开启「云端优先第一候选」后，模型的有效建议按返回顺序移到本地候选之前。未推荐的本地候选保留相对顺序，失败和超时回到本地列表。用户导航、翻页或提交后冻结当前可见列表。TSF 在活动输入会话中获取异步结果，使展示顺序与数字选词一致。
+ 
+-全局最多一个预测请求在途。输入继续变化时合并为最新状态，返回结果再按当前拼音校验；提交、焦点和配置变化仍会取消或作废旧任务。默认停顿 600 ms、最小发送间隔 1000 ms，可在设置中调整。
++全局最多一个预测请求在途。输入继续变化时合并为最新状态，默认按当前拼音校验返回结果；云端优先模式只接受发起请求时的输入和光标对应的结果。提交、焦点和配置变化会取消或作废旧任务。默认停顿 600 ms、最小发送间隔 1000 ms，可在设置中调整。
+ 
+ TSF 以只读编辑接口获取当前输入框正文，默认最多 1000 字，较长正文按光标前 75%、后 25% 分配，一侧不足时补给另一侧。无法读取或受保护时暂停该次 AI 请求，本地输入继续工作。
+ 
+diff --git a/internal/config/options.go b/internal/config/options.go
+index 03726ddb759cfeee2b76150ffb27fe711961e35c..ec0a398bc628e4fc511e3dd92909b8ef7d5cf7fe 100644
+--- a/internal/config/options.go
++++ b/internal/config/options.go
+@@ -20,6 +20,7 @@ type Options struct {
+ 	RequestIntervalMS int                        `json:"request_interval_ms"`
+ 	AllowCorrections  bool                       `json:"allow_corrections"`
+ 	AllowAssociations bool                       `json:"allow_associations"`
++	CloudFirst        bool                       `json:"cloud_first"`
+ 	ContextChars      int                        `json:"context_chars"`
+ 	ScreenEnabled     bool                       `json:"screen_enabled"`
+ 	ScreenIntervalMS  int                        `json:"screen_interval_ms"`
+diff --git a/internal/model/demo.go b/internal/model/demo.go
+index a76895834c3b7516ea31aca45bbff156ab875f82..c71a0ee51b30fd817df04cbaa5971c5266c244fc 100644
+--- a/internal/model/demo.go
++++ b/internal/model/demo.go
+@@ -27,6 +27,7 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
+ 		}
+ 		var body struct {
+ 			Stream       bool          `json:"stream"`
++			Model        string        `json:"model"`
+ 			Messages     []demoMessage `json:"messages"`
+ 			Input        []demoMessage `json:"input"`
+ 			Instructions string        `json:"instructions"`
+@@ -97,6 +98,9 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
+ 			if raw == "llm" {
+ 				suggestions = []string{"大语言模型", "large language model"}
+ 			}
++			if raw == "rengong" {
++				suggestions = []string{"人工智能"}
++			}
+ 			// 用错误读音验证宿主拒绝模型自报的错误拼音。
+ 			if raw == "xianyanp" {
+ 				suggestions = []string{"显眼包"}
+@@ -117,6 +121,13 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
+ 				case <-fragmentDelay.C:
+ 				}
+ 				writeDelta(w, string(runes[len(runes)/2:])+"\n", "")
++				if body.Model == "fixture-abort" {
++					select {
++					case <-r.Context().Done():
++					case <-time.After(600 * time.Millisecond):
++					}
++					return
++				}
+ 			}
+ 			writeDelta(w, "", "stop")
+ 			if !responses {
+diff --git a/native/frontend_probe.cpp b/native/frontend_probe.cpp
+index 341c8867ef0ca882de3335786d6c6a6899b7b9c8..ac5cd3882832246ad57fdbb2501b762eada22bec 100644
+--- a/native/frontend_probe.cpp
++++ b/native/frontend_probe.cpp
+@@ -151,6 +151,8 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
+   SendMessageW(field(305), BM_SETCHECK, BST_UNCHECKED, 0);
+   Require(SendMessageW(field(307),BM_GETCHECK,0,0)==BST_CHECKED,"association_default_missing");
+   SendMessageW(field(307), BM_SETCHECK, BST_UNCHECKED, 0);
++  Require(SendMessageW(field(308),BM_GETCHECK,0,0)==BST_UNCHECKED,"cloud_first_default_changed");
++  SendMessageW(field(308),BM_SETCHECK,BST_CHECKED,0);
+   SendMessageW(window, WM_COMMAND, MAKEWPARAM(112, CBN_EDITCHANGE), reinterpret_cast<LPARAM>(field(112)));
+   SendMessageW(field(113), BM_SETCHECK, BST_CHECKED, 0);
+   SendMessageW(window, WM_COMMAND, MAKEWPARAM(113, BN_CLICKED), reinterpret_cast<LPARAM>(field(113)));
+@@ -162,7 +164,7 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
+   }
+   Require(options["model"] == "fixture-manual" && options["timeout_ms"] == 3210 && options["max_output_tokens"] == 640 && options["debounce_ms"] == 90 && options["context_chars"] == 300, "settings_ui_save_failed");
+   Require(options["extra_body"]["reasoning_effort"] == "high" && options["extra_body"]["thinking"]["type"] == "disabled", "thinking_controls_failed");
+-  Require(options["request_interval_ms"] == 1200 && options["allow_corrections"] == false && options["allow_associations"] == false, "prediction_controls_failed");
++  Require(options["request_interval_ms"] == 1200 && options["allow_corrections"] == false && options["allow_associations"] == false && options["cloud_first"] == true, "prediction_controls_failed");
+   // 窗口只在本探针创建的桌面内显示，不切换用户正在使用的桌面。
+   ShowWindow(window, SW_SHOWNOACTIVATE); UpdateWindow(window); Sleep(100);
+   CaptureWindow(window, data/L"settings-preview.png");
+@@ -414,6 +416,41 @@ int wmain(int argc, wchar_t** argv) {
+     Require(!input.client.RefreshCandidates(), "navigation_did_not_freeze");
+     report["checks"].push_back({{"check","navigation_freezes_candidates"},{"candidates",frozen}});
+ 
++    const auto save_prediction_options = [&] {
++      input.Clear();
++      Control({{"kind","config_save"},{"config_update",{{"options",options},{"key_action","keep"}}}});
++      PostMessageW(controller,WM_APP+4212,0,0); Sleep(250);
++    };
++    options["cloud_first"] = true;
++    save_prediction_options();
++    input.Type("rengong");
++    Require(input.context.cinfo.candies[0].str==L"人工","cloud_first_frontend_local_missing");
++    Require(input.Wait(L"人工智能") && input.context.cinfo.candies[0].str==L"人工智能","cloud_first_frontend_rank");
++    input.Key(' '); Require(input.commit==L"人工智能","cloud_first_frontend_space");
++
++    input.Clear(); input.Type("liushi");
++    Require(input.Wait(L"流式") && input.context.cinfo.candies[0].str==L"流式","cloud_first_frontend_native");
++    const auto second=input.context.cinfo.candies[1].str;
++    input.Key('2'); Require(input.commit==second && !input.learning_id.empty(),"cloud_first_frontend_second_and_learning");
++
++    options["model"]="fixture-abort";
++    save_prediction_options();
++    input.Type("rengong");
++    Require(input.Wait(L"人工智能") && input.context.cinfo.candies[0].str==L"人工智能","cloud_first_error_fixture_missing");
++    const auto fallback_deadline=GetTickCount64()+3500;
++    while (GetTickCount64()<fallback_deadline && input.context.cinfo.candies[0].str!=L"人工") {
++      Sleep(20); if (input.client.RefreshCandidates()) input.Read();
++    }
++    Require(input.context.cinfo.candies[0].str==L"人工","cloud_first_http_failure_no_fallback");
++
++    options["model"]="fixture-fast"; options["cloud_first"]=false;
++    save_prediction_options();
++    input.Type("rengong"); const auto disabled_first=input.context.cinfo.candies[0].str;
++    Require(input.Wait(L"人工智能") && input.context.cinfo.candies[0].str==disabled_first &&
++        input.context.cinfo.candies[1].str==L"人工智能","cloud_first_disabled_order");
++    input.Clear();
++    report["checks"].push_back({{"check","cloud_first_http_space_number_learning_and_fallback"}});
++
+     CheckSettings(package, data, desktop_name, report);
+     input.client.StartSession();input.Read();input.client.FocusIn();
+     }
+diff --git a/native/probe.cpp b/native/probe.cpp
+index 604f7cc47d0cab0a5c4f649858173b9346570851..958d84221d0e0bed31894d10210a9bbf99d41945 100644
+--- a/native/probe.cpp
++++ b/native/probe.cpp
+@@ -4,6 +4,7 @@
+ #include <fstream>
+ #include <iostream>
+ #include <stdexcept>
++#include <thread>
+ 
+ namespace {
+ using gray::Json;
+@@ -107,6 +108,43 @@ int wmain(int argc,wchar_t** argv){
+   Require(!host.Apply(Response(request,{"刘氏"})),"reply_changed_committed_text");
+   Report("space_remains_local",{{"microseconds",std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count()}});
+ 
++  host.SetInput("liushi");const auto top_local=host.Candidates();
++  request=host.PredictRequest("",3000,true,false,true);
++  Require(host.Apply(Response(request,{},1,"流","partial")) && host.Candidates()[0].text==top_local[0].text,"cloud_first_preview_selectable");
++  Require(host.Apply(Response(request,{"流式","流逝"},2)),"cloud_first_response_missing");
++  values=host.Candidates();
++  Require(values[0].text=="流式" && values[0].kind=="native" && values[0].native_index>=0 &&
++          values[1].text=="流逝" && values[2].text==top_local[0].text,"cloud_first_native_order_wrong");
++  size_t native_count=0;
++  for(const auto& value:values) if(value.text=="流式") ++native_count;
++  Require(native_count==1 && host.Space()=="流式","cloud_first_native_space_wrong");
++
++  host.SetInput("rengong");request=host.PredictRequest("",3000,false,true,true);
++  Require(host.Candidates()[0].text=="人工","cloud_first_fixture_local_missing");
++  Require(host.Apply(Response(request,{"人工智能"})) && host.Candidates()[0].text=="人工智能" &&
++          host.Candidates()[0].kind=="temporary" && host.Space()=="人工智能","cloud_first_temporary_space_wrong");
++
++  for(const auto& status:{"error","ok","timeout"}){
++    host.SetInput("liushi");before=Menu(host.Candidates());
++    const bool timeout=std::string(status)=="timeout";
++    request=host.PredictRequest("",timeout ? 100 : 3000,true,false,true);
++    Require(host.Apply(Response(request,{"流式"},1,"","partial")) && host.Candidates()[0].text=="流式","cloud_first_partial_missing");
++    if(timeout) {
++      std::this_thread::sleep_for(std::chrono::milliseconds(135));
++      Require(host.Expire(),"cloud_first_timeout_not_reverted");
++    } else Require(host.Apply(Response(request,{},2,"",status)),"cloud_first_terminal_not_reverted");
++    Require(Menu(host.Candidates())==before,"cloud_first_local_order_not_restored");
++  }
++
++  host.SetInput("xianyan");request=host.PredictRequest("",3000,true,false,true);
++  host.InputChanged();rime_get_api()->process_key(static_cast<RimeSessionId>(std::stoull(request["predict"]["snapshot"]["session"].get<std::string>())), 'b', 0);
++  Require(!host.Apply(Response(request,{"显眼包"})) && !Contains(host,"显眼包"),"cloud_first_old_input_overwrote_new");
++  host.SetInput("liushi");request=host.PredictRequest("",3000,true,false,true);
++  host.Apply(Response(request,{"流式"},1,"","partial"));before=Menu(host.Candidates());host.Freeze();
++  Require(!host.Apply(Response(request,{},2,"","error")) && Menu(host.Candidates())==before,"cloud_first_frozen_order_reverted");
++  Require(host.Select(1)==before[1]["text"].get<std::string>(),"cloud_first_second_candidate_wrong");
++  Report("cloud_first_identity_space_second_fallback_and_freeze");
++
+   const auto exported=data/"learning-export.txt";
+   Require(host.FinishAndExportLearning(exported)>0,"learning_export_empty");
+   std::ifstream file(exported,std::ios::binary);const std::string learned((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());
+diff --git a/native/rime_host.cpp b/native/rime_host.cpp
+index 0bf5af0b92553c6de4e676de8c262ce92c2f56ea..31b997017b4f9a8320853e36ad93844426a7b754 100644
+--- a/native/rime_host.cpp
++++ b/native/rime_host.cpp
+@@ -93,6 +93,7 @@ std::vector<Candidate> RimeHost::Candidates() {
+ void RimeHost::InputChanged() {
+   CheckThread();
+   ++revision_;
++  if (cloud_first_) active_ = nullptr;
+   frozen_ = false;
+   input_event_ms_ = NowMS();
+   api_->set_property(session_, "gray_prediction", "cleared");
+@@ -118,8 +119,10 @@ Json RimeHost::Diagnostics() const {
+   try { return Json::parse(buffer); } catch (...) { return Json::object(); }
+ }
+ 
+-Json RimeHost::PredictRequest(const std::string& context, int timeout_ms, bool allow_corrections, bool allow_associations) {
++Json RimeHost::PredictRequest(const std::string& context, int timeout_ms, bool allow_corrections, bool allow_associations, bool cloud_first) {
+   CheckThread();
++  cloud_first_ = cloud_first;
++  api_->set_property(session_, "gray_cloud_first", cloud_first ? "1" : "0");
+   api_->set_property(session_, "gray_allow_corrections", allow_corrections ? "1" : "0");
+   api_->set_property(session_, "gray_allow_associations", allow_associations ? "1" : "0");
+   // 语义候选只用于发起请求时的输入；继续输入后不能靠放宽读音校验复用旧联想。
+@@ -157,6 +160,23 @@ Json RimeHost::PredictRequest(const std::string& context, int timeout_ms, bool a
+           {"pending_input", start <= caret && caret <= raw.size() ? raw.substr(start, caret-start) : raw}, {"composition_prefix", prefix}, {"allow_corrections", allow_corrections}, {"allow_associations", allow_associations}}}};
+ }
+ 
++bool RimeHost::RevertPrediction() {
++  active_ = nullptr;
++  char payload[4096]{};
++  api_->get_property(session_, "gray_prediction", payload, sizeof(payload));
++  const bool changed = *payload || !Preview().empty();
++  if (changed) {
++    api_->set_property(session_, "gray_prediction", "cleared");
++    api_->set_property(session_, "gray_preview", "");
++  }
++  return changed;
++}
++
++bool RimeHost::Expire() {
++  CheckThread();
++  return cloud_first_ && !frozen_ && !active_.is_null() && NowMS() > deadline_ms_ && RevertPrediction();
++}
++
+ bool RimeHost::Apply(const Json& response) {
+   CheckThread();
+   try {
+@@ -165,6 +185,10 @@ bool RimeHost::Apply(const Json& response) {
+     const auto status = response.value("status", "");
+     if (status != "ok" && status != "partial" && status != "error") return false;
+     const auto suggestions = response.value("suggestions", Json::array());
++    if (cloud_first_) {
++      if (GetInput() != active_.at("input") || api_->get_caret_pos(session_) != active_.at("caret")) return false;
++      if (status == "error" || (status == "ok" && suggestions.is_array() && suggestions.empty())) return RevertPrediction();
++    }
+     const int sequence = response.value("sequence", 0);
+     if (!suggestions.is_array() || suggestions.size() > 8 || sequence < last_sequence_ || suggestions.size() < accepted_suggestions_.size()) return false;
+     if (sequence == last_sequence_ && revision_ == last_applied_revision_) return false;
+@@ -193,10 +217,11 @@ bool RimeHost::Apply(const Json& response) {
+     // 预览独立于可选候选，完整行才参与本地匹配和选词。
+     if (!suggestions.empty() || status != "partial") api_->set_property(session_, "gray_prediction", payload.str().c_str());
+     const auto after = Candidates();
+-    if (!before.empty() && (after.empty() || before[0].text != after[0].text || before[0].start != after[0].start || before[0].end != after[0].end)) throw std::runtime_error("local_first_changed");
++    if (!cloud_first_ && !before.empty() && (after.empty() || before[0].text != after[0].text || before[0].start != after[0].start || before[0].end != after[0].end)) throw std::runtime_error("local_first_changed");
+     accepted_suggestions_ = suggestions;
+     last_sequence_ = sequence;
+     last_applied_revision_ = revision_;
++    if (cloud_first_ && status == "ok") active_ = nullptr;
+     if (before_preview != preview) return true;
+     if (before.size() != after.size()) return true;
+     for (size_t i = 0; i < before.size(); ++i) {
+diff --git a/native/rime_host.h b/native/rime_host.h
+index b0f375a4fa1a7ba33da158269aee4acd4d0f6f2d..d8d0bfe5c269c1db8bd5f962beb9ba46a47b731c 100644
+--- a/native/rime_host.h
++++ b/native/rime_host.h
+@@ -28,9 +28,11 @@ class RimeHost {
+   RimeHost& operator=(const RimeHost&) = delete;
+   void SetInput(const std::string& input);
+   std::vector<Candidate> Candidates();
+-  Json PredictRequest(const std::string& context, int timeout_ms = 3000, bool allow_corrections = true, bool allow_associations = false);
++  Json PredictRequest(const std::string& context, int timeout_ms = 3000, bool allow_corrections = true, bool allow_associations = false,
++                      bool cloud_first = false);
+   void InputChanged();
+   bool Apply(const Json& response);
++  bool Expire();
+   std::string Select(size_t index);
+   std::string Space();
+   void Freeze();
+@@ -44,6 +46,7 @@ class RimeHost {
+   void CheckThread() const;
+   std::string ReadCommit();
+   void Invalidate();
++  bool RevertPrediction();
+   std::vector<Candidate> NativeCandidates();
+   RimeApi* api_ = nullptr;
+   RimeSessionId session_ = 0;
+@@ -55,6 +58,7 @@ class RimeHost {
+   int last_sequence_ = 0;
+   uint64_t last_applied_revision_ = 0;
+   bool frozen_ = false;
++  bool cloud_first_ = false;
+   Json active_, candidates_;
+   Json accepted_suggestions_ = Json::array();
+ };
+diff --git a/native/settings/settings.cpp b/native/settings/settings.cpp
+index 59d8293006a9d78f56410675f2bf9452362df4aa..ec655507c70b0edca9b6c0c5e929122dbf445dbc 100644
+--- a/native/settings/settings.cpp
++++ b/native/settings/settings.cpp
+@@ -23,7 +23,7 @@ constexpr UINT kSettingsChanged = WM_APP + 4212;
+ enum ControlID { Enable = 101, URL, Key, ClearKey, Model, Models, ModelsURL, Timeout, Tokens, Debounce, Context,
+                  Effort, DisableThinking, Extra, Save, Close, Status,
+                  NavConnection = 201, NavGeneration, NavAdvanced, NavLocal, NavAppearance, NavTransfer, NavPersonal,
+-                 LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics, Associations,
++                 LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics, Associations, CloudFirst,
+                  PageSize = 401, FontPoint, LabelFontPoint, CommentFontPoint, Horizontal, Theme, DarkTheme, FontFace,
+                  ExportSettings = 501, ImportSettings, IncludeKey,
+                  WordSearch = 601, WordList, WordFrequency, WordSave, WordReset, WordClear, WordPrev, WordNext, WordRefresh, WordHeader };
+@@ -125,6 +125,8 @@ class SettingsWindow {
+     Add(Corrections,L"BUTTON",L"允许相邻字母纠错",BS_AUTOCHECKBOX | WS_TABSTOP);
+     Add(Associations,L"BUTTON",L"允许语义联想",BS_AUTOCHECKBOX | WS_TABSTOP);
+     Label(52,L"允许缩写展开、中英互译和上下文联想，例如 llm → 大语言模型。",true);
++    Add(CloudFirst,L"BUTTON",L"云端优先第一候选",BS_AUTOCHECKBOX | WS_TABSTOP);
++    Label(53,L"开启后，云端模型的第一条有效推荐将优先显示为第一候选；模型不可用时自动回退到本地排序。",true);
+     Add(Diagnostics,L"BUTTON",L"查看预测诊断",BS_OWNERDRAW | WS_TABSTOP);
+     Label(51,L"最多一个预测请求在途；后续输入合并为最新状态。",true);
+     Label(35, L"仅在所选服务支持时生效，也可在高级参数中自行调整。", true);
+@@ -133,7 +135,7 @@ class SettingsWindow {
+     Add(Extra, L"EDIT", L"{}", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_TABSTOP);
+     SendMessageW(controls_[Extra], WM_SETFONT, reinterpret_cast<WPARAM>(mono_), TRUE);
+     Label(13, L"支持 temperature、top_p 等服务参数。模型、消息和流式开关由输入法管理。", true);
+-    Label(23, L"本地首选始终保留"); Label(24, L"模型更新后续候选，开始选词后停止刷新。", true);
++    Label(23, L"本地候选随时可用"); Label(24, L"可在生成设置中选择云端优先，开始选词后停止刷新。", true);
+     Add(LocalEnable,L"BUTTON",L"使用万象语法模型",BS_AUTOCHECKBOX | WS_TABSTOP);
+     Add(LocalDownload,L"BUTTON",L"下载模型",BS_OWNERDRAW | WS_TABSTOP);
+     Add(LocalCancel,L"BUTTON",L"取消下载",BS_OWNERDRAW | WS_TABSTOP);
+@@ -207,7 +209,7 @@ class SettingsWindow {
+     if (page_ >= 5) visible.erase(Save);
+     frames_.clear();
+     if (page_ == 0) visible.insert({3,4,5,23,24,31,32,33,URL,Key,ClearKey,Model,Models});
+-    else if (page_ == 1) visible.insert({7,8,9,10,11,36,50,52,Timeout,Tokens,Debounce,Context,Effort,DisableThinking,Interval,Corrections,Diagnostics,Associations});
++    else if (page_ == 1) visible.insert({7,8,9,10,11,36,50,52,53,Timeout,Tokens,Debounce,Context,Effort,DisableThinking,Interval,Corrections,Diagnostics,Associations,CloudFirst});
+     else if (page_ == 2) visible.insert({6,12,13,34,37,ModelsURL,Extra});
+     else if (page_ == 3) { visible.insert({40,41,42,43,44,45,46,LocalDownload}); if (download_active_) visible.insert(LocalCancel); }
+     else if (page_ == 4) visible.insert({60,61,62,63,64,65,66,67,PageSize,FontPoint,LabelFontPoint,CommentFontPoint,Theme,DarkTheme,FontFace,Horizontal});
+@@ -233,10 +235,11 @@ class SettingsWindow {
+     } else if (page_ == 1) {
+       int column = (width-24)/2;
+       const int labels[] = {7,8,9,50,10,11}, fields[] = {Timeout,Tokens,Debounce,Interval,Context,Effort};
+-      for (int i = 0; i < 6; ++i) { int left = x+(i%2)*(column+24), top = 173+(i/2)*88; Place(labels[i], left, top, column, 22); Box(fields[i], left, top+27, column); }
+-      Place(Corrections,x,438,column,26); Place(DisableThinking,x+column+24,438,column,26);
+-      Place(Associations,x,476,width,26); Place(52,x,512,width,22);
+-      Place(36, x, 548, width-155, 38); Place(Diagnostics,x+width-140,544,140,38);
++      for (int i = 0; i < 6; ++i) { int left = x+(i%2)*(column+24), top = 165+(i/2)*78; Place(labels[i], left, top, column, 22); Box(fields[i], left, top+27, column); }
++      Place(Corrections,x,400,column,26); Place(DisableThinking,x+column+24,400,column,26);
++      Place(Associations,x,432,width,26); Place(52,x,458,width,22);
++      Place(CloudFirst,x,482,width,26); Place(53,x,509,width,38);
++      Place(36,x,554,width-155,38); Place(Diagnostics,x+width-140,552,140,38);
+     } else if (page_ == 2) {
+       Place(6, x, 180, width, 22); Box(ModelsURL, x, 210, width); Place(34, x, 263, width, 20);
+       Place(12, x, 312, width-80, 24); Place(37, x+width-42, 318, 42, 18); Box(Extra, x, 345, width, 208); Place(13, x, 568, width, 38);
+@@ -317,6 +320,7 @@ class SettingsWindow {
+     SendMessageW(controls_[LocalEnable], BM_SETCHECK, options.value("local_model_enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
+     SendMessageW(controls_[Corrections], BM_SETCHECK, options.value("allow_corrections", true) ? BST_CHECKED : BST_UNCHECKED, 0);
+     SendMessageW(controls_[Associations], BM_SETCHECK, options.value("allow_associations", true) ? BST_CHECKED : BST_UNCHECKED, 0);
++    SendMessageW(controls_[CloudFirst], BM_SETCHECK, options.value("cloud_first", false) ? BST_CHECKED : BST_UNCHECKED, 0);
+     Text(Interval,std::to_string(options.value("request_interval_ms",1000)));
+     for (auto [id, field] : std::vector<std::pair<int, const char*>>{{URL,"api_url"},{ModelsURL,"models_url"},{Model,"model"}}) Text(id, options.value(field, ""));
+     for (auto [id, field] : std::vector<std::pair<int, const char*>>{{Timeout,"timeout_ms"},{Tokens,"max_output_tokens"},{Debounce,"debounce_ms"},{Context,"context_chars"}}) Text(id, std::to_string(options.at(field).get<int>()));
+@@ -375,6 +379,7 @@ class SettingsWindow {
+     options["request_interval_ms"] = Number(Interval);
+     options["allow_corrections"] = SendMessageW(controls_[Corrections],BM_GETCHECK,0,0) == BST_CHECKED;
+     options["allow_associations"] = SendMessageW(controls_[Associations],BM_GETCHECK,0,0) == BST_CHECKED;
++    options["cloud_first"] = SendMessageW(controls_[CloudFirst],BM_GETCHECK,0,0) == BST_CHECKED;
+     options["extra_body"] = gray::Json::parse(Text(Extra));
+     if (!options["extra_body"].is_object()) throw std::runtime_error("高级参数应为 JSON 对象");
+     auto key = Text(Key); std::string action = !key.empty() ? "replace" : clear_key_ ? "clear" : "keep";
+@@ -720,7 +725,7 @@ class SettingsWindow {
+       auto found = self->frames_.find(static_cast<int>(id));
+       if (found != self->frames_.end()) InvalidateRect(self->hwnd_,&found->second,FALSE);
+     }
+-    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable || id == Corrections || id == Associations || id == IncludeKey || id == Horizontal)) {
++    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable || id == Corrections || id == Associations || id == CloudFirst || id == IncludeKey || id == Horizontal)) {
+       PAINTSTRUCT paint{}; auto dc = BeginPaint(control,&paint); self->PaintCheck(control,dc,static_cast<int>(id)); EndPaint(control,&paint); return 0;
+     }
+     auto result = DefSubclassProc(control,message,wparam,lparam);
+diff --git a/native/testdata/gray_probe.dict.yaml b/native/testdata/gray_probe.dict.yaml
+index 0b4b9103105aa20b5b5fd1ae9bbf0b4f1dd7e7e8..b524b60ae5ac44e57b89bb57a75dbc73637b44c8 100644
+--- a/native/testdata/gray_probe.dict.yaml
++++ b/native/testdata/gray_probe.dict.yaml
+@@ -9,6 +9,7 @@ use_preset_vocabulary: false
+ 刘氏	liu shi	800
+ 流式	liu shi	500
+ 接口	jie kou	1000
++人工	ren gong	1000
+ 先验包	xian yan bao	1000
+ 苟利国家生死以	gou li guo jia sheng si yi	1000
+ 气	qi	1000
+diff --git a/native/windows/prediction_controller.cpp b/native/windows/prediction_controller.cpp
+index 6849c941ef9a59385eff0263299214747943324b..d1ac9e555ba821ab661d5a7637f42b0e41159f78 100644
+--- a/native/windows/prediction_controller.cpp
++++ b/native/windows/prediction_controller.cpp
+@@ -120,13 +120,20 @@ void PredictionController::UpdateTextContext(DWORD id, DWORD token, const Json&
+ void PredictionController::Start(DWORD id, Session& state) {
+   state.due = 0;
+   try {
+-    auto request = state.engine->PredictRequest(UTF8(state.context.before), timeout_ms_, allow_corrections_, allow_associations_);
++    auto request = state.engine->PredictRequest(UTF8(state.context.before), timeout_ms_, allow_corrections_, allow_associations_, cloud_first_);
+     request["predict"]["context_after"] = UTF8(state.context.after);
+     const auto generation = ++state.generation;
+     state.latest = nullptr; state.pending = nullptr;
+     last_start_ = GetTickCount64(); ++requests_started_;
+     auto dispatch = dispatch_;
+-    state.task = std::make_unique<AssistTask>(pipe_, std::move(request), [this, dispatch, id, generation](Json response) {
++    auto snapshot = request["predict"]["snapshot"];
++    state.task = std::make_unique<AssistTask>(pipe_, std::move(request), [this, dispatch, id, generation, snapshot = std::move(snapshot), cloud_first = cloud_first_](Json response) {
++      // AssistTask 已核对请求 ID；连接中断时补回该请求的快照以回退候选。
++      const auto status = response.value("status", "");
++      if (cloud_first && (status == "transport_error" || status == "error")) {
++        response["status"] = "error";
++        if (!response.contains("snapshot")) response["snapshot"] = snapshot;
++      }
+       dispatch->Post([this, id, generation, response = std::move(response)]() mutable {
+         auto found = sessions_.find(id);
+         if (found != sessions_.end() && found->second.generation == generation && active_ == id) {
+@@ -143,12 +150,14 @@ void PredictionController::Start(DWORD id, Session& state) {
+ }
+ bool PredictionController::Refresh(DWORD id) {
+   auto found = sessions_.find(id);
+-  if (active_ != id || found == sessions_.end() || found->second.pending.is_null()) return false;
++  if (active_ != id || found == sessions_.end()) return false;
++  if (found->second.pending.is_null()) return found->second.engine->Expire();
+   auto result = std::move(found->second.pending); found->second.pending = nullptr;
+   // 只在客户端准备更新候选窗时修改引擎，避免显示与数字键索引之间存在轮询间隙。
+   const bool changed = found->second.engine->Apply(result);
++  const bool expired = found->second.engine->Expire();
+   if (result.value("preview", std::string{}).empty()) WriteDiagnostics(found->second, result);
+-  return changed;
++  return changed || expired;
+ }
+ void PredictionController::WriteDiagnostics(Session& state, const Json& response) {
+   try {
+@@ -210,6 +219,7 @@ void PredictionController::Reload() {
+           request_interval_ms_ = options.value("request_interval_ms",1000);
+           allow_corrections_ = options.value("allow_corrections",true);
+           allow_associations_ = options.value("allow_associations",true);
++          cloud_first_ = options.value("cloud_first",false);
+           local_model_ = options.value("local_model_enabled",false) && response.value("local_model",Json::object()).value("installed",false);
+           timeout_ms_ = options.value("timeout_ms", 3000); context_chars_ = options.value("context_chars", 1000);
+           for (auto& [id, state] : sessions_) { Cancel(state); state.engine->Freeze(); ApplySchema(state); }
+diff --git a/native/windows/prediction_controller.h b/native/windows/prediction_controller.h
+index 7015f1438f0ad8ac8bbce9d80f289e7729986468..6f1cb997063a2793b6bb3a05cf7bcea72f1b1c09 100644
+--- a/native/windows/prediction_controller.h
++++ b/native/windows/prediction_controller.h
+@@ -54,6 +54,7 @@ class PredictionController {
+   bool local_model_ = false;
+   bool allow_corrections_ = true;
+   bool allow_associations_ = true;
++  bool cloud_first_ = false;
+   int debounce_ms_ = 600, timeout_ms_ = 3000, context_chars_ = 1000;
+   int request_interval_ms_ = 1000;
+   AssistTask* in_flight_ = nullptr;
+diff --git a/rime/gray_predict.lua b/rime/gray_predict.lua
+index 8e280e1b7e7313cab2e7ac130a326f75d2c71bab..b2bb4e82e7ccbdbd2e5c031cd3e6b32da1882bfa 100644
+--- a/rime/gray_predict.lua
++++ b/rime/gray_predict.lua
+@@ -62,14 +62,24 @@ end
+ function M.filter.func(translation, env)
+   local context = env.engine.context
+   local words = predictions(context)
++  local cloud_first = context:get_property("gray_cloud_first") == "1"
+   local buffered, spans = {}, {}
++  local lookahead, needed, remaining = {}, {}, 0
++  local function key(text, first, last) return text .. ":" .. first .. ":" .. last end
++  local function identity(candidate) return key(candidate.text, candidate.start, candidate._end) end
++  if cloud_first then
++    for _, word in ipairs(words) do
++      local id = key(word.text, word.first, word.last)
++      if not needed[id] then needed[id] = true; remaining = remaining + 1 end
++    end
++  end
+   local emitted = {}
+   local flushed = false
+   local tail_index = 0
+   local function emit(candidate, native_index)
+-    local identity = candidate.text .. ":" .. candidate.start .. ":" .. candidate._end
+-    if emitted[identity] then return false end
+-    emitted[identity] = true
++    local id = identity(candidate)
++    if emitted[id] then return false end
++    emitted[id] = true
+     local kind = native_index == -1 and "temporary" or "native"
+     spans[#spans + 1] = string.format('{"start":%d,"end":%d,"kind":"%s","native_index":%d}', candidate.start, candidate._end, kind, native_index)
+     context:set_property("gray_candidate_spans", "[" .. table.concat(spans, ",") .. "]")
+@@ -79,17 +89,26 @@ function M.filter.func(translation, env)
+   local function flush()
+     -- 此时表情、繁简转换和原生去重均已完成，AI 不参与此前的候选生成。
+     local locals, used, used_words = learning.rank(buffered, context, env.reverse), {}, {}
+-    tail_index = #locals
+     local native_rows = {}
+     for index, candidate in ipairs(locals) do
+       native_rows[#native_rows + 1] = string.format('{"text":%s,"comment":%s,"start":%d,"end":%d,"native_index":%d}', quote(candidate.text), quote(candidate.comment or ""), candidate.start, candidate._end, index - 1)
+     end
+     context:set_property("gray_native_candidates", "[" .. table.concat(native_rows, ",") .. "]")
++    -- Preserve native identity even for a recommendation beyond the ranked prefix.
++    if #lookahead > 0 then
++      local native = {}
++      for _, candidate in ipairs(locals) do native[identity(candidate)] = true end
++      for _, candidate in ipairs(lookahead) do
++        local id = identity(candidate)
++        if not native[id] then locals[#locals + 1] = candidate; native[id] = true end
++      end
++    end
++    tail_index = #locals
+     local accepted, rejected = 0, {}
+-    if #locals > 0 then
++    if not cloud_first and #locals > 0 then
+       emit(locals[1], 0)
+       used[1] = true
+-      used_words[locals[1].text .. ":" .. locals[1].start .. ":" .. locals[1]._end] = true
++      used_words[identity(locals[1])] = true
+     end
+     for _, word in ipairs(words) do
+       local chosen, chosen_index = nil, nil
+@@ -116,7 +135,7 @@ function M.filter.func(translation, env)
+       end
+       if chosen then
+         accepted = accepted + 1
+-        local key = chosen.text .. ":" .. chosen.start .. ":" .. chosen._end
++        local key = identity(chosen)
+         if not used_words[key] and not used[chosen_index] then
+           if chosen_index then
+             -- ShadowCandidate 保留原候选身份，学习由确认上屏的事件记录负责。
+@@ -131,14 +150,18 @@ function M.filter.func(translation, env)
+       end
+     end
+     context:set_property("gray_diagnostics", string.format('{"received":%d,"accepted":%d,"rejections":[%s]}', #words, accepted, table.concat(rejected, ",")))
+-    for index = 2, #locals do
++    for index = cloud_first and 1 or 2, #locals do
+       if not used[index] then emit(locals[index], index - 1) end
+     end
+     flushed = true
+   end
+   context:set_property("gray_candidate_spans", "[]")
+   for candidate in translation:iter() do
+-    if not flushed and #buffered < 32 then buffered[#buffered + 1] = candidate
++    if not flushed and (#buffered < 32 or remaining > 0) then
++      local target = #buffered < 32 and buffered or lookahead
++      target[#target + 1] = candidate
++      local id = identity(candidate)
++      if needed[id] then needed[id] = nil; remaining = remaining - 1 end
+     else
+       if not flushed then flush() end
+       if emit(candidate, tail_index) then tail_index = tail_index + 1 end
+diff --git a/scripts/installer.iss b/scripts/installer.iss
+new file mode 100644
+index 0000000000000000000000000000000000000000..feb99497f8b7123dc0ebcbe5ec21191981f91624
+--- /dev/null
++++ b/scripts/installer.iss
+@@ -0,0 +1,42 @@
++#ifndef PackageDirectory
++  #error PackageDirectory is required
++#endif
++#ifndef PackageVersion
++  #error PackageVersion is required
++#endif
++
++[Setup]
++AppName=Gray-IME
++AppVersion={#PackageVersion}
++PrivilegesRequired=lowest
++ArchitecturesAllowed=x64os
++CreateAppDir=no
++Uninstallable=no
++OutputDir=..\release
++OutputBaseFilename=Gray-IME-{#PackageVersion}-Setup-x64
++Compression=lzma2
++SolidCompression=yes
++SetupLogging=yes
++
++[Languages]
++Name: "english"; MessagesFile: "compiler:Default.isl"
++
++[Files]
++Source: "{#PackageDirectory}\*"; DestDir: "{tmp}\Gray-IME"; Flags: recursesubdirs createallsubdirs deleteafterinstall
++
++[Code]
++procedure CurStepChanged(CurStep: TSetupStep);
++var
++  ExitCode: Integer;
++  Script: String;
++begin
++  if CurStep <> ssPostInstall then
++    exit;
++  Script := ExpandConstant('{tmp}\Gray-IME\install.ps1');
++  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
++      '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '"',
++      ExpandConstant('{tmp}\Gray-IME'), SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode) then
++    RaiseException('Unable to launch Gray-IME installation. Windows error: ' + IntToStr(ExitCode));
++  if ExitCode <> 0 then
++    RaiseException('Gray-IME installation failed. Exit code: ' + IntToStr(ExitCode));
++end;
