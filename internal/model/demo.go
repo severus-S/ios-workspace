@@ -27,6 +27,7 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 		}
 		var body struct {
 			Stream       bool          `json:"stream"`
+			Model        string        `json:"model"`
 			Messages     []demoMessage `json:"messages"`
 			Input        []demoMessage `json:"input"`
 			Instructions string        `json:"instructions"`
@@ -97,6 +98,9 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 			if raw == "llm" {
 				suggestions = []string{"大语言模型", "large language model"}
 			}
+			if raw == "rengong" {
+				suggestions = []string{"人工智能"}
+			}
 			// 用错误读音验证宿主拒绝模型自报的错误拼音。
 			if raw == "xianyanp" {
 				suggestions = []string{"显眼包"}
@@ -117,6 +121,13 @@ func StartDemo(delay time.Duration) (*HTTP, func(), error) {
 				case <-fragmentDelay.C:
 				}
 				writeDelta(w, string(runes[len(runes)/2:])+"\n", "")
+				if body.Model == "fixture-abort" {
+					select {
+					case <-r.Context().Done():
+					case <-time.After(600 * time.Millisecond):
+					}
+					return
+				}
 			}
 			writeDelta(w, "", "stop")
 			if !responses {

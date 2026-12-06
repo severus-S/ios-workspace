@@ -23,7 +23,7 @@ constexpr UINT kSettingsChanged = WM_APP + 4212;
 enum ControlID { Enable = 101, URL, Key, ClearKey, Model, Models, ModelsURL, Timeout, Tokens, Debounce, Context,
                  Effort, DisableThinking, Extra, Save, Close, Status,
                  NavConnection = 201, NavGeneration, NavAdvanced, NavLocal, NavAppearance, NavTransfer, NavPersonal,
-                 LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics, Associations,
+                 LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics, Associations, CloudFirst,
                  PageSize = 401, FontPoint, LabelFontPoint, CommentFontPoint, Horizontal, Theme, DarkTheme, FontFace,
                  ExportSettings = 501, ImportSettings, IncludeKey,
                  WordSearch = 601, WordList, WordFrequency, WordSave, WordReset, WordClear, WordPrev, WordNext, WordRefresh, WordHeader };
@@ -125,6 +125,8 @@ class SettingsWindow {
     Add(Corrections,L"BUTTON",L"允许相邻字母纠错",BS_AUTOCHECKBOX | WS_TABSTOP);
     Add(Associations,L"BUTTON",L"允许语义联想",BS_AUTOCHECKBOX | WS_TABSTOP);
     Label(52,L"允许缩写展开、中英互译和上下文联想，例如 llm → 大语言模型。",true);
+    Add(CloudFirst,L"BUTTON",L"云端优先第一候选",BS_AUTOCHECKBOX | WS_TABSTOP);
+    Label(53,L"开启后，云端模型的第一条有效推荐将优先显示为第一候选；模型不可用时自动回退到本地排序。",true);
     Add(Diagnostics,L"BUTTON",L"查看预测诊断",BS_OWNERDRAW | WS_TABSTOP);
     Label(51,L"最多一个预测请求在途；后续输入合并为最新状态。",true);
     Label(35, L"仅在所选服务支持时生效，也可在高级参数中自行调整。", true);
@@ -133,7 +135,7 @@ class SettingsWindow {
     Add(Extra, L"EDIT", L"{}", ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_TABSTOP);
     SendMessageW(controls_[Extra], WM_SETFONT, reinterpret_cast<WPARAM>(mono_), TRUE);
     Label(13, L"支持 temperature、top_p 等服务参数。模型、消息和流式开关由输入法管理。", true);
-    Label(23, L"本地首选始终保留"); Label(24, L"模型更新后续候选，开始选词后停止刷新。", true);
+    Label(23, L"本地候选随时可用"); Label(24, L"可在生成设置中选择云端优先，开始选词后停止刷新。", true);
     Add(LocalEnable,L"BUTTON",L"使用万象语法模型",BS_AUTOCHECKBOX | WS_TABSTOP);
     Add(LocalDownload,L"BUTTON",L"下载模型",BS_OWNERDRAW | WS_TABSTOP);
     Add(LocalCancel,L"BUTTON",L"取消下载",BS_OWNERDRAW | WS_TABSTOP);
@@ -207,7 +209,7 @@ class SettingsWindow {
     if (page_ >= 5) visible.erase(Save);
     frames_.clear();
     if (page_ == 0) visible.insert({3,4,5,23,24,31,32,33,URL,Key,ClearKey,Model,Models});
-    else if (page_ == 1) visible.insert({7,8,9,10,11,36,50,52,Timeout,Tokens,Debounce,Context,Effort,DisableThinking,Interval,Corrections,Diagnostics,Associations});
+    else if (page_ == 1) visible.insert({7,8,9,10,11,36,50,52,53,Timeout,Tokens,Debounce,Context,Effort,DisableThinking,Interval,Corrections,Diagnostics,Associations,CloudFirst});
     else if (page_ == 2) visible.insert({6,12,13,34,37,ModelsURL,Extra});
     else if (page_ == 3) { visible.insert({40,41,42,43,44,45,46,LocalDownload}); if (download_active_) visible.insert(LocalCancel); }
     else if (page_ == 4) visible.insert({60,61,62,63,64,65,66,67,PageSize,FontPoint,LabelFontPoint,CommentFontPoint,Theme,DarkTheme,FontFace,Horizontal});
@@ -233,10 +235,11 @@ class SettingsWindow {
     } else if (page_ == 1) {
       int column = (width-24)/2;
       const int labels[] = {7,8,9,50,10,11}, fields[] = {Timeout,Tokens,Debounce,Interval,Context,Effort};
-      for (int i = 0; i < 6; ++i) { int left = x+(i%2)*(column+24), top = 173+(i/2)*88; Place(labels[i], left, top, column, 22); Box(fields[i], left, top+27, column); }
-      Place(Corrections,x,438,column,26); Place(DisableThinking,x+column+24,438,column,26);
-      Place(Associations,x,476,width,26); Place(52,x,512,width,22);
-      Place(36, x, 548, width-155, 38); Place(Diagnostics,x+width-140,544,140,38);
+      for (int i = 0; i < 6; ++i) { int left = x+(i%2)*(column+24), top = 165+(i/2)*78; Place(labels[i], left, top, column, 22); Box(fields[i], left, top+27, column); }
+      Place(Corrections,x,400,column,26); Place(DisableThinking,x+column+24,400,column,26);
+      Place(Associations,x,432,width,26); Place(52,x,458,width,22);
+      Place(CloudFirst,x,482,width,26); Place(53,x,509,width,38);
+      Place(36,x,554,width-155,38); Place(Diagnostics,x+width-140,552,140,38);
     } else if (page_ == 2) {
       Place(6, x, 180, width, 22); Box(ModelsURL, x, 210, width); Place(34, x, 263, width, 20);
       Place(12, x, 312, width-80, 24); Place(37, x+width-42, 318, 42, 18); Box(Extra, x, 345, width, 208); Place(13, x, 568, width, 38);
@@ -317,6 +320,7 @@ class SettingsWindow {
     SendMessageW(controls_[LocalEnable], BM_SETCHECK, options.value("local_model_enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(controls_[Corrections], BM_SETCHECK, options.value("allow_corrections", true) ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(controls_[Associations], BM_SETCHECK, options.value("allow_associations", true) ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(controls_[CloudFirst], BM_SETCHECK, options.value("cloud_first", false) ? BST_CHECKED : BST_UNCHECKED, 0);
     Text(Interval,std::to_string(options.value("request_interval_ms",1000)));
     for (auto [id, field] : std::vector<std::pair<int, const char*>>{{URL,"api_url"},{ModelsURL,"models_url"},{Model,"model"}}) Text(id, options.value(field, ""));
     for (auto [id, field] : std::vector<std::pair<int, const char*>>{{Timeout,"timeout_ms"},{Tokens,"max_output_tokens"},{Debounce,"debounce_ms"},{Context,"context_chars"}}) Text(id, std::to_string(options.at(field).get<int>()));
@@ -375,6 +379,7 @@ class SettingsWindow {
     options["request_interval_ms"] = Number(Interval);
     options["allow_corrections"] = SendMessageW(controls_[Corrections],BM_GETCHECK,0,0) == BST_CHECKED;
     options["allow_associations"] = SendMessageW(controls_[Associations],BM_GETCHECK,0,0) == BST_CHECKED;
+    options["cloud_first"] = SendMessageW(controls_[CloudFirst],BM_GETCHECK,0,0) == BST_CHECKED;
     options["extra_body"] = gray::Json::parse(Text(Extra));
     if (!options["extra_body"].is_object()) throw std::runtime_error("高级参数应为 JSON 对象");
     auto key = Text(Key); std::string action = !key.empty() ? "replace" : clear_key_ ? "clear" : "keep";
@@ -720,7 +725,7 @@ class SettingsWindow {
       auto found = self->frames_.find(static_cast<int>(id));
       if (found != self->frames_.end()) InvalidateRect(self->hwnd_,&found->second,FALSE);
     }
-    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable || id == Corrections || id == Associations || id == IncludeKey || id == Horizontal)) {
+    if (message == WM_PAINT && (id == Enable || id == DisableThinking || id == LocalEnable || id == Corrections || id == Associations || id == CloudFirst || id == IncludeKey || id == Horizontal)) {
       PAINTSTRUCT paint{}; auto dc = BeginPaint(control,&paint); self->PaintCheck(control,dc,static_cast<int>(id)); EndPaint(control,&paint); return 0;
     }
     auto result = DefSubclassProc(control,message,wparam,lparam);

@@ -15,6 +15,10 @@ func TestSettingsProtectKeyAndRoundTripAllFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := Defaults()
+	if store.View().Options.CloudFirst {
+		t.Fatal("cloud-first ordering must be opt-in")
+	}
+	options.CloudFirst = true
 	options.Enabled, options.APIURL, options.Model = true, "http://127.0.0.1:8901/v1", "自由填写的模型"
 	options.ModelsURL = "http://127.0.0.1:8901/custom/models"
 	options.AllowAssociations = false
@@ -35,6 +39,9 @@ func TestSettingsProtectKeyAndRoundTripAllFields(t *testing.T) {
 	view, key, err := loaded.Snapshot()
 	if view.Options.AllowAssociations {
 		t.Fatal("disabled associations did not persist")
+	}
+	if !view.Options.CloudFirst {
+		t.Fatal("enabled cloud-first ordering did not persist")
 	}
 	if err != nil || key != fakeKey || !view.HasKey || view.Options.Model != options.Model || string(view.Options.ExtraBody["reasoning_effort"]) != `"high"` || view.Options.ModelsURL != options.ModelsURL {
 		t.Fatalf("round trip failed: err=%v", err)

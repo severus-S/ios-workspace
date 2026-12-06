@@ -28,9 +28,11 @@ class RimeHost {
   RimeHost& operator=(const RimeHost&) = delete;
   void SetInput(const std::string& input);
   std::vector<Candidate> Candidates();
-  Json PredictRequest(const std::string& context, int timeout_ms = 3000, bool allow_corrections = true, bool allow_associations = false);
+  Json PredictRequest(const std::string& context, int timeout_ms = 3000, bool allow_corrections = true, bool allow_associations = false,
+                      bool cloud_first = false);
   void InputChanged();
   bool Apply(const Json& response);
+  bool Expire();
   std::string Select(size_t index);
   std::string Space();
   void Freeze();
@@ -44,6 +46,7 @@ class RimeHost {
   void CheckThread() const;
   std::string ReadCommit();
   void Invalidate();
+  bool RevertPrediction();
   std::vector<Candidate> NativeCandidates();
   RimeApi* api_ = nullptr;
   RimeSessionId session_ = 0;
@@ -55,6 +58,7 @@ class RimeHost {
   int last_sequence_ = 0;
   uint64_t last_applied_revision_ = 0;
   bool frozen_ = false;
+  bool cloud_first_ = false;
   Json active_, candidates_;
   Json accepted_suggestions_ = Json::array();
 };

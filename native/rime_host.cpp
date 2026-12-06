@@ -93,6 +93,7 @@ std::vector<Candidate> RimeHost::Candidates() {
 void RimeHost::InputChanged() {
   CheckThread();
   ++revision_;
+  if (cloud_first_) active_ = nullptr;
   frozen_ = false;
   input_event_ms_ = NowMS();
   api_->set_property(session_, "gray_prediction", "cleared");
@@ -118,8 +119,10 @@ Json RimeHost::Diagnostics() const {
   try { return Json::parse(buffer); } catch (...) { return Json::object(); }
 }
 
-Json RimeHost::PredictRequest(const std::string& context, int timeout_ms, bool allow_corrections, bool allow_associations) {
+Json RimeHost::PredictRequest(const std::string& context, int timeout_ms, bool allow_corrections, bool allow_associations, bool cloud_first) {
   CheckThread();
+  cloud_first_ = cloud_first;
+  api_->set_property(session_, "gray_cloud_first", cloud_first ? "1" : "0");
   api_->set_property(session_, "gray_allow_corrections", allow_corrections ? "1" : "0");
   api_->set_property(session_, "gray_allow_associations", allow_associations ? "1" : "0");
   // 语义候选只用于发起请求时的输入；继续输入后不能靠放宽读音校验复用旧联想。
@@ -157,6 +160,23 @@ Json RimeHost::PredictRequest(const std::string& context, int timeout_ms, bool a
           {"pending_input", start <= caret && caret <= raw.size() ? raw.substr(start, caret-start) : raw}, {"composition_prefix", prefix}, {"allow_corrections", allow_corrections}, {"allow_associations", allow_associations}}}};
 }
 
+bool RimeHost::RevertPrediction() {
+  active_ = nullptr;
+  char payload[4096]{};
+  api_->get_property(session_, "gray_prediction", payload, sizeof(payload));
+  const bool changed = *payload || !Preview().empty();
+  if (changed) {
+    api_->set_property(session_, "gray_prediction", "cleared");
+    api_->set_property(session_, "gray_preview", "");
+  }
+  return changed;
+}
+
+bool RimeHost::Expire() {
+  CheckThread();
+  return cloud_first_ && !frozen_ && !active_.is_null() && NowMS() > deadline_ms_ && RevertPrediction();
+}
+
 bool RimeHost::Apply(const Json& response) {
   CheckThread();
   try {
@@ -165,9 +185,17 @@ bool RimeHost::Apply(const Json& response) {
     const auto status = response.value("status", "");
     if (status != "ok" && status != "partial" && status != "error") return false;
     const auto suggestions = response.value("suggestions", Json::array());
+    if (cloud_first_) {
+      if (GetInput() != active_.at("input") || api_->get_caret_pos(session_) != active_.at("caret")) return false;
+      if (status == "error" || (status == "ok" && suggestions.is_array() && suggestions.empty())) return RevertPrediction();
+    }
     const int sequence = response.value("sequence", 0);
     if (!suggestions.is_array() || suggestions.size() > 8 || sequence < last_sequence_ || suggestions.size() < accepted_suggestions_.size()) return false;
-    if (sequence == last_sequence_ && revision_ == last_applied_revision_) return false;
+    if (sequence == last_sequence_ && revision_ == last_applied_revision_) {
+      // 缓存响应的终态可以和最后一条增量共用序号。
+      if (cloud_first_ && status == "ok" && suggestions == accepted_suggestions_) active_ = nullptr;
+      return false;
+    }
     for (size_t i = 0; i < accepted_suggestions_.size(); ++i) {
       if (suggestions[i] != accepted_suggestions_[i]) return false;
     }
@@ -193,10 +221,11 @@ bool RimeHost::Apply(const Json& response) {
     // 预览独立于可选候选，完整行才参与本地匹配和选词。
     if (!suggestions.empty() || status != "partial") api_->set_property(session_, "gray_prediction", payload.str().c_str());
     const auto after = Candidates();
-    if (!before.empty() && (after.empty() || before[0].text != after[0].text || before[0].start != after[0].start || before[0].end != after[0].end)) throw std::runtime_error("local_first_changed");
+    if (!cloud_first_ && !before.empty() && (after.empty() || before[0].text != after[0].text || before[0].start != after[0].start || before[0].end != after[0].end)) throw std::runtime_error("local_first_changed");
     accepted_suggestions_ = suggestions;
     last_sequence_ = sequence;
     last_applied_revision_ = revision_;
+    if (cloud_first_ && status == "ok") active_ = nullptr;
     if (before_preview != preview) return true;
     if (before.size() != after.size()) return true;
     for (size_t i = 0; i < before.size(); ++i) {

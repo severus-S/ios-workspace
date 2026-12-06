@@ -20,6 +20,7 @@ type Options struct {
 	RequestIntervalMS int                        `json:"request_interval_ms"`
 	AllowCorrections  bool                       `json:"allow_corrections"`
 	AllowAssociations bool                       `json:"allow_associations"`
+	CloudFirst        bool                       `json:"cloud_first"`
 	ContextChars      int                        `json:"context_chars"`
 	ScreenEnabled     bool                       `json:"screen_enabled"`
 	ScreenIntervalMS  int                        `json:"screen_interval_ms"`

@@ -54,6 +54,7 @@ class PredictionController {
   bool local_model_ = false;
   bool allow_corrections_ = true;
   bool allow_associations_ = true;
+  bool cloud_first_ = false;
   int debounce_ms_ = 600, timeout_ms_ = 3000, context_chars_ = 1000;
   int request_interval_ms_ = 1000;
   AssistTask* in_flight_ = nullptr;

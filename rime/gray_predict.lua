@@ -62,14 +62,24 @@ end
 function M.filter.func(translation, env)
   local context = env.engine.context
   local words = predictions(context)
+  local cloud_first = context:get_property("gray_cloud_first") == "1"
   local buffered, spans = {}, {}
+  local lookahead, needed, remaining = {}, {}, 0
+  local function key(text, first, last) return text .. ":" .. first .. ":" .. last end
+  local function identity(candidate) return key(candidate.text, candidate.start, candidate._end) end
+  if cloud_first then
+    for _, word in ipairs(words) do
+      local id = key(word.text, word.first, word.last)
+      if not needed[id] then needed[id] = true; remaining = remaining + 1 end
+    end
+  end
   local emitted = {}
   local flushed = false
   local tail_index = 0
   local function emit(candidate, native_index)
-    local identity = candidate.text .. ":" .. candidate.start .. ":" .. candidate._end
-    if emitted[identity] then return false end
-    emitted[identity] = true
+    local id = identity(candidate)
+    if emitted[id] then return false end
+    emitted[id] = true
     local kind = native_index == -1 and "temporary" or "native"
     spans[#spans + 1] = string.format('{"start":%d,"end":%d,"kind":"%s","native_index":%d}', candidate.start, candidate._end, kind, native_index)
     context:set_property("gray_candidate_spans", "[" .. table.concat(spans, ",") .. "]")
@@ -79,17 +89,26 @@ function M.filter.func(translation, env)
   local function flush()
     -- 此时表情、繁简转换和原生去重均已完成，AI 不参与此前的候选生成。
     local locals, used, used_words = learning.rank(buffered, context, env.reverse), {}, {}
-    tail_index = #locals
     local native_rows = {}
     for index, candidate in ipairs(locals) do
       native_rows[#native_rows + 1] = string.format('{"text":%s,"comment":%s,"start":%d,"end":%d,"native_index":%d}', quote(candidate.text), quote(candidate.comment or ""), candidate.start, candidate._end, index - 1)
     end
     context:set_property("gray_native_candidates", "[" .. table.concat(native_rows, ",") .. "]")
+    -- Preserve native identity even for a recommendation beyond the ranked prefix.
+    if #lookahead > 0 then
+      local native = {}
+      for _, candidate in ipairs(locals) do native[identity(candidate)] = true end
+      for _, candidate in ipairs(lookahead) do
+        local id = identity(candidate)
+        if not native[id] then locals[#locals + 1] = candidate; native[id] = true end
+      end
+    end
+    tail_index = #locals
     local accepted, rejected = 0, {}
-    if #locals > 0 then
+    if not cloud_first and #locals > 0 then
       emit(locals[1], 0)
       used[1] = true
-      used_words[locals[1].text .. ":" .. locals[1].start .. ":" .. locals[1]._end] = true
+      used_words[identity(locals[1])] = true
     end
     for _, word in ipairs(words) do
       local chosen, chosen_index = nil, nil
@@ -116,7 +135,7 @@ function M.filter.func(translation, env)
       end
       if chosen then
         accepted = accepted + 1
-        local key = chosen.text .. ":" .. chosen.start .. ":" .. chosen._end
+        local key = identity(chosen)
         if not used_words[key] and not used[chosen_index] then
           if chosen_index then
             -- ShadowCandidate 保留原候选身份，学习由确认上屏的事件记录负责。
@@ -131,14 +150,18 @@ function M.filter.func(translation, env)
       end
     end
     context:set_property("gray_diagnostics", string.format('{"received":%d,"accepted":%d,"rejections":[%s]}', #words, accepted, table.concat(rejected, ",")))
-    for index = 2, #locals do
+    for index = cloud_first and 1 or 2, #locals do
       if not used[index] then emit(locals[index], index - 1) end
     end
     flushed = true
   end
   context:set_property("gray_candidate_spans", "[]")
   for candidate in translation:iter() do
-    if not flushed and #buffered < 32 then buffered[#buffered + 1] = candidate
+    if not flushed and (#buffered < 32 or remaining > 0) then
+      local target = #buffered < 32 and buffered or lookahead
+      target[#target + 1] = candidate
+      local id = identity(candidate)
+      if needed[id] then needed[id] = nil; remaining = remaining - 1 end
     else
       if not flushed then flush() end
       if emit(candidate, tail_index) then tail_index = tail_index + 1 end

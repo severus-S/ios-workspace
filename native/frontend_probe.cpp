@@ -151,6 +151,8 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
   SendMessageW(field(305), BM_SETCHECK, BST_UNCHECKED, 0);
   Require(SendMessageW(field(307),BM_GETCHECK,0,0)==BST_CHECKED,"association_default_missing");
   SendMessageW(field(307), BM_SETCHECK, BST_UNCHECKED, 0);
+  Require(SendMessageW(field(308),BM_GETCHECK,0,0)==BST_UNCHECKED,"cloud_first_default_changed");
+  SendMessageW(field(308),BM_SETCHECK,BST_CHECKED,0);
   SendMessageW(window, WM_COMMAND, MAKEWPARAM(112, CBN_EDITCHANGE), reinterpret_cast<LPARAM>(field(112)));
   SendMessageW(field(113), BM_SETCHECK, BST_CHECKED, 0);
   SendMessageW(window, WM_COMMAND, MAKEWPARAM(113, BN_CLICKED), reinterpret_cast<LPARAM>(field(113)));
@@ -162,7 +164,7 @@ void CheckSettings(const std::filesystem::path& package, const std::filesystem::
   }
   Require(options["model"] == "fixture-manual" && options["timeout_ms"] == 3210 && options["max_output_tokens"] == 640 && options["debounce_ms"] == 90 && options["context_chars"] == 300, "settings_ui_save_failed");
   Require(options["extra_body"]["reasoning_effort"] == "high" && options["extra_body"]["thinking"]["type"] == "disabled", "thinking_controls_failed");
-  Require(options["request_interval_ms"] == 1200 && options["allow_corrections"] == false && options["allow_associations"] == false, "prediction_controls_failed");
+  Require(options["request_interval_ms"] == 1200 && options["allow_corrections"] == false && options["allow_associations"] == false && options["cloud_first"] == true, "prediction_controls_failed");
   // 窗口只在本探针创建的桌面内显示，不切换用户正在使用的桌面。
   ShowWindow(window, SW_SHOWNOACTIVATE); UpdateWindow(window); Sleep(100);
   CaptureWindow(window, data/L"settings-preview.png");
@@ -413,6 +415,42 @@ int wmain(int argc, wchar_t** argv) {
     const auto frozen = input.Candidates(); Sleep(500);
     Require(!input.client.RefreshCandidates(), "navigation_did_not_freeze");
     report["checks"].push_back({{"check","navigation_freezes_candidates"},{"candidates",frozen}});
+
+    const auto save_prediction_options = [&] {
+      input.Clear();
+      Control({{"kind","config_save"},{"config_update",{{"options",options},{"key_action","keep"}}}});
+      PostMessageW(controller,WM_APP+4212,0,0); Sleep(250);
+    };
+    options["cloud_first"] = true;
+    save_prediction_options();
+    input.Type("rengong");
+    Require(input.context.cinfo.candies[0].str==L"人工","cloud_first_frontend_local_missing");
+    Require(input.Wait(L"人工智能") && input.context.cinfo.candies[0].str==L"人工智能","cloud_first_frontend_rank");
+    input.Key(' '); Require(input.commit==L"人工智能","cloud_first_frontend_space");
+
+    input.Clear(); input.Type("liushi");
+    Require(input.Wait(L"流式") && input.context.cinfo.candies[0].str==L"流式","cloud_first_frontend_native");
+    const auto second=input.context.cinfo.candies[1].str;
+    input.Key('2'); Require(input.commit==second && !input.learning_id.empty(),"cloud_first_frontend_second_and_learning");
+    Require(input.client.UpdateLearning(L"undo\t"+input.learning_id+L"\t"),"cloud_first_frontend_undo");
+
+    options["model"]="fixture-abort";
+    save_prediction_options();
+    input.Type("rengong");
+    Require(input.Wait(L"人工智能") && input.context.cinfo.candies[0].str==L"人工智能","cloud_first_error_fixture_missing");
+    const auto fallback_deadline=GetTickCount64()+3500;
+    while (GetTickCount64()<fallback_deadline && input.context.cinfo.candies[0].str!=L"人工") {
+      Sleep(20); if (input.client.RefreshCandidates()) input.Read();
+    }
+    Require(input.context.cinfo.candies[0].str==L"人工","cloud_first_http_failure_no_fallback");
+
+    options["model"]="fixture-fast"; options["cloud_first"]=false;
+    save_prediction_options();
+    input.Type("rengong"); const auto disabled_first=input.context.cinfo.candies[0].str;
+    Require(input.Wait(L"人工智能") && input.context.cinfo.candies[0].str==disabled_first &&
+        input.context.cinfo.candies[1].str==L"人工智能","cloud_first_disabled_order");
+    input.Clear();
+    report["checks"].push_back({{"check","cloud_first_http_space_number_learning_and_fallback"}});
 
     CheckSettings(package, data, desktop_name, report);
     input.client.StartSession();input.Read();input.client.FocusIn();

@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 using gray::Json;
@@ -106,6 +107,48 @@ int wmain(int argc,wchar_t** argv){
   const auto began=std::chrono::steady_clock::now();Require(host.Space()==first,"space_failed");
   Require(!host.Apply(Response(request,{"刘氏"})),"reply_changed_committed_text");
   Report("space_remains_local",{{"microseconds",std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-began).count()}});
+
+  host.SetInput("liushi");const auto top_local=host.Candidates();
+  std::string next_local;
+  for(const auto& value:top_local) if(value.text!="流式" && value.text!="流逝") { next_local=value.text; break; }
+  request=host.PredictRequest("",3000,true,false,true);
+  Require(host.Apply(Response(request,{},1,"流","partial")) && host.Candidates()[0].text==top_local[0].text,"cloud_first_preview_selectable");
+  Require(host.Apply(Response(request,{"流式","流逝"},2)),"cloud_first_response_missing");
+  values=host.Candidates();
+  Require(values[0].text=="流式" && values[0].kind=="native" && values[0].native_index>=0 &&
+          values[1].text=="流逝" && values[2].text==next_local,"cloud_first_native_order_wrong");
+  size_t native_count=0;
+  for(const auto& value:values) if(value.text=="流式") ++native_count;
+  Require(native_count==1 && host.Space()=="流式","cloud_first_native_space_wrong");
+
+  host.SetInput("rengong");request=host.PredictRequest("",3000,false,true,true);
+  Require(host.Candidates()[0].text=="人工","cloud_first_fixture_local_missing");
+  Require(host.Apply(Response(request,{"人工智能"})) && host.Candidates()[0].text=="人工智能" &&
+          host.Candidates()[0].kind=="temporary" && host.Space()=="人工智能","cloud_first_temporary_space_wrong");
+
+  for(const auto& status:{"error","ok","timeout"}){
+    host.SetInput("liushi");before=Menu(host.Candidates());
+    const bool timeout=std::string(status)=="timeout";
+    request=host.PredictRequest("",timeout ? 100 : 3000,true,false,true);
+    Require(host.Apply(Response(request,{"流式"},1,"","partial")) && host.Candidates()[0].text=="流式","cloud_first_partial_missing");
+    if(timeout) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(135));
+      Require(host.Expire(),"cloud_first_timeout_not_reverted");
+    } else {
+      const auto carried = std::string(status)=="error" ? std::vector<std::string>{"流式"} : std::vector<std::string>{};
+      Require(host.Apply(Response(request,carried,2,"",status)),"cloud_first_terminal_not_reverted");
+    }
+    Require(Menu(host.Candidates())==before,"cloud_first_local_order_not_restored");
+  }
+
+  host.SetInput("xianyan");request=host.PredictRequest("",3000,true,false,true);
+  host.InputChanged();rime_get_api()->process_key(static_cast<RimeSessionId>(std::stoull(request["predict"]["snapshot"]["session"].get<std::string>())), 'b', 0);
+  Require(!host.Apply(Response(request,{"显眼包"})) && !Contains(host,"显眼包"),"cloud_first_old_input_overwrote_new");
+  host.SetInput("liushi");request=host.PredictRequest("",3000,true,false,true);
+  host.Apply(Response(request,{"流式"},1,"","partial"));before=Menu(host.Candidates());host.Freeze();
+  Require(!host.Apply(Response(request,{},2,"","error")) && Menu(host.Candidates())==before,"cloud_first_frozen_order_reverted");
+  Require(host.Select(1)==before[1]["text"].get<std::string>(),"cloud_first_second_candidate_wrong");
+  Report("cloud_first_identity_space_second_fallback_and_freeze");
 
   const auto exported=data/"learning-export.txt";
   Require(host.FinishAndExportLearning(exported)>0,"learning_export_empty");

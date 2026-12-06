@@ -120,13 +120,20 @@ void PredictionController::UpdateTextContext(DWORD id, DWORD token, const Json& 
 void PredictionController::Start(DWORD id, Session& state) {
   state.due = 0;
   try {
-    auto request = state.engine->PredictRequest(UTF8(state.context.before), timeout_ms_, allow_corrections_, allow_associations_);
+    auto request = state.engine->PredictRequest(UTF8(state.context.before), timeout_ms_, allow_corrections_, allow_associations_, cloud_first_);
     request["predict"]["context_after"] = UTF8(state.context.after);
     const auto generation = ++state.generation;
     state.latest = nullptr; state.pending = nullptr;
     last_start_ = GetTickCount64(); ++requests_started_;
     auto dispatch = dispatch_;
-    state.task = std::make_unique<AssistTask>(pipe_, std::move(request), [this, dispatch, id, generation](Json response) {
+    auto snapshot = request["predict"]["snapshot"];
+    state.task = std::make_unique<AssistTask>(pipe_, std::move(request), [this, dispatch, id, generation, snapshot = std::move(snapshot), cloud_first = cloud_first_](Json response) {
+      // AssistTask 已核对请求 ID；连接中断时补回该请求的快照以回退候选。
+      const auto status = response.value("status", "");
+      if (cloud_first && (status == "transport_error" || status == "error")) {
+        response["status"] = "error";
+        if (!response.contains("snapshot")) response["snapshot"] = snapshot;
+      }
       dispatch->Post([this, id, generation, response = std::move(response)]() mutable {
         auto found = sessions_.find(id);
         if (found != sessions_.end() && found->second.generation == generation && active_ == id) {
@@ -143,12 +150,14 @@ void PredictionController::Start(DWORD id, Session& state) {
 }
 bool PredictionController::Refresh(DWORD id) {
   auto found = sessions_.find(id);
-  if (active_ != id || found == sessions_.end() || found->second.pending.is_null()) return false;
+  if (active_ != id || found == sessions_.end()) return false;
+  if (found->second.pending.is_null()) return found->second.engine->Expire();
   auto result = std::move(found->second.pending); found->second.pending = nullptr;
   // 只在客户端准备更新候选窗时修改引擎，避免显示与数字键索引之间存在轮询间隙。
   const bool changed = found->second.engine->Apply(result);
+  const bool expired = found->second.engine->Expire();
   if (result.value("preview", std::string{}).empty()) WriteDiagnostics(found->second, result);
-  return changed;
+  return changed || expired;
 }
 void PredictionController::WriteDiagnostics(Session& state, const Json& response) {
   try {
@@ -210,6 +219,7 @@ void PredictionController::Reload() {
           request_interval_ms_ = options.value("request_interval_ms",1000);
           allow_corrections_ = options.value("allow_corrections",true);
           allow_associations_ = options.value("allow_associations",true);
+          cloud_first_ = options.value("cloud_first",false);
           local_model_ = options.value("local_model_enabled",false) && response.value("local_model",Json::object()).value("installed",false);
           timeout_ms_ = options.value("timeout_ms", 3000); context_chars_ = options.value("context_chars", 1000);
           for (auto& [id, state] : sessions_) { Cancel(state); state.engine->Freeze(); ApplySchema(state); }
