@@ -256,7 +256,7 @@ void PredictionController::StartLocal(DWORD id, Session& state) {
   const auto context = state.rank_scope=="ok" ? state.rank_text : TextContext{};
   const auto input = state.engine->GetInput();
   int span=static_cast<int>(input.size());
-  for (const auto& candidate : state.rank_pool) span=std::min(span,candidate.value("start",0));
+  for (const auto& candidate : state.rank_pool) span=(std::min)(span,candidate.value("start",0));
   const auto prefix=state.engine->RankPrefix(span);
   const auto before=LimitTextContext(context.before+Wide(prefix),context.after,rank_context_);
   state.context_status = state.rank_scope;
