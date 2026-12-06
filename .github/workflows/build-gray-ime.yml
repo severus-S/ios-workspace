@@ -27,28 +27,30 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.11'
+      - name: Restore Boost build
+        id: boost
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: work/upstream/boost_1_84_0/stage/lib
+          key: boost-v143-${{ env.ImageVersion }}-${{ hashFiles('scripts/build-boost.cmd', 'native/frontend-lock.json') }}
       - name: Build Preview
         shell: pwsh
         env:
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: core.autocrlf
           GIT_CONFIG_VALUE_0: 'true'
+          GRAY_BOOST_CI_CACHE: '1'
         run: |
           $env:Path = "$env:ProgramFiles\7-Zip;$env:Path"
           python -m pip install -r requirements-build.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/build-preview.ps1
-      - name: Test Windows frontend and ranking
-        shell: pwsh
-        run: |
-          $env:Path = "$env:ProgramFiles\7-Zip;$env:Path"
-          ./scripts/test.ps1
-          ./scripts/test-frontend.ps1
-          ./scripts/test-frontend.ps1 -Responses -EmojiOnly
-          ./scripts/test-frontend.ps1 -LocalRankOnly
-          $assets = (Resolve-Path work/local-ai).Path
-          ./build/gray-rank-bench.exe -models $assets -repeats 32 | Set-Content -Encoding utf8 release/windows-runner-calibration.json
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Save Boost build
+        if: steps.boost.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: work/upstream/boost_1_84_0/stage/lib
+          key: ${{ steps.boost.outputs.cache-primary-key }}
       - name: Build installer
         shell: pwsh
         run: |
@@ -68,11 +70,26 @@ jobs:
         with:
           name: Gray-IME-Local-Ranking-Windows-QA
           path: |
-            release/Gray-IME-*/
+            release/Gray-IME-0.1.7/
             build/gray-fixture.exe
             build/gray-frontend-probe.exe
           retention-days: 3
           if-no-files-found: error
+      - name: Test native engine and local ranking
+        shell: pwsh
+        run: |
+          $env:Path = "$env:ProgramFiles\7-Zip;$env:Path"
+          ./scripts/test.ps1
+          ./scripts/test-frontend.ps1 -LocalRankOnly
+          $assets = (Resolve-Path work/local-ai).Path
+          ./build/gray-rank-bench.exe -models $assets -repeats 32 | Set-Content -Encoding utf8 release/windows-runner-calibration.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test online compatibility
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          ./scripts/test-frontend.ps1
+          ./scripts/test-frontend.ps1 -Responses -EmojiOnly
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

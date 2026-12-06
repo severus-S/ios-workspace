@@ -336,8 +336,16 @@ int wmain(int argc, wchar_t** argv) {
     Input input;
     const auto ready = GetTickCount64()+120000;
     while (!input.client.Connect()) { Require(GetTickCount64() < ready, "frontend_start_timeout"); Require(WaitForSingleObject(server.process.hProcess, 0) == WAIT_TIMEOUT, "frontend_exited"); Sleep(100); }
-    input.client.StartSession(); input.Read(); input.client.FocusIn();
-    Require(input.client.Echo(), "frontend_session_failed");
+    for (;;) {
+      input.client.StartSession();
+      if (input.client.Echo()) break;
+      Require(GetTickCount64()<ready,"frontend_session_timeout");
+      Require(WaitForSingleObject(server.process.hProcess,0)==WAIT_TIMEOUT,"frontend_exited_before_session");
+      Sleep(100);
+    }
+    input.client.ProcessKeyEvent(weasel::KeyEvent(0,0));
+    input.Read();
+    input.client.FocusIn();
     const bool tsf_only = argc == 5 && std::wstring(argv[4]) == L"--tsf-only";
     const bool emoji_only = argc == 5 && std::wstring(argv[4]) == L"--emoji-only";
     const bool enhancement_only = argc == 5 && std::wstring(argv[4]) == L"--enhancement-only";
