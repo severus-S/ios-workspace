@@ -7,9 +7,10 @@ New-Item -ItemType Directory -Force -Path $packageDirectory | Out-Null
 foreach ($name in @('GrayIMEServer.exe', 'GrayIMEDeployer.exe', 'grayime.dll', 'grayimex64.dll', 'rime.dll', 'WinSparkle.dll')) {
     Copy-Item -LiteralPath (Join-Path $packageRoot "work/weasel/output/$name") -Destination $packageDirectory -Force
 }
-foreach ($name in @('gray-assist.exe', 'gray-settings.exe', 'gray-profile.exe', 'gray-dict.exe', 'gray-launch-current.exe', 'gray-desktop.exe')) {
+foreach ($name in @('gray-assist.exe', 'gray-settings.exe', 'gray-profile.exe', 'gray-dict.exe', 'gray-launch-current.exe', 'gray-desktop.exe', 'gray-rank-bench.exe')) {
     Copy-Item -LiteralPath (Join-Path $packageRoot "build/$name") -Destination $packageDirectory -Force
 }
+Copy-Item -LiteralPath (Join-Path $packageRoot 'work/local-ai') -Destination $packageDirectory -Recurse -Force
 foreach ($name in @('install.ps1','install.cmd','helper-lifecycle.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $packageDirectory -Force }
 # Windows PowerShell 5.1 依赖 BOM 正确读取中文安装提示。
 $installerPath = Join-Path $packageDirectory 'install.ps1'
@@ -41,6 +42,7 @@ Copy-Item -LiteralPath (Join-Path $iceDirectory 'LICENSE') -Destination (Join-Pa
 Copy-Item -LiteralPath (Join-Path $packageRoot 'work/weasel/LICENSE.txt') -Destination (Join-Path $licensesDirectory 'weasel-GPL-3.0.txt') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'work/upstream/boost_1_84_0/LICENSE_1_0.txt') -Destination (Join-Path $licensesDirectory 'boost.txt') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'work/gomodcache/gopkg.in/yaml.v3@v3.0.1/LICENSE') -Destination (Join-Path $licensesDirectory 'go-yaml-v3.txt') -Force
+Copy-Item -LiteralPath (Join-Path $packageRoot 'work/gomodcache/github.com/yalue/onnxruntime_go@v1.25.0/LICENSE') -Destination (Join-Path $licensesDirectory 'onnxruntime-go.txt') -Force
 $modelFiles = @(Get-ChildItem -LiteralPath $packageDirectory -Recurse -File -Filter '*.gram')
 if ($modelFiles.Count) { throw '默认安装包不得包含万象模型，请移除旧模型后重新打包' }
 $manifest = @{product='Gray-IME'; version=$Version; built_at=(Get-Date).ToUniversalTime().ToString('o'); upstream=(Get-Content -Raw -LiteralPath (Join-Path $packageRoot 'native/frontend-lock.json') | ConvertFrom-Json); files=@()}

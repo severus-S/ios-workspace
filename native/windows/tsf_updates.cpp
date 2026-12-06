@@ -8,7 +8,7 @@ void WeaselTSF::_InitGrayUpdates() {
   cls.hInstance = g_hInst; cls.lpfnWndProc = _GrayWindowProc; cls.lpszClassName = L"GrayIMETSFUpdates";
   RegisterClassW(&cls);
   _gray_window = CreateWindowExW(0, cls.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, g_hInst, this);
-  if (_gray_window) SetTimer(_gray_window, 1, 35, nullptr);
+  if (_gray_window) SetTimer(_gray_window, 1, 10, nullptr);
 }
 void WeaselTSF::_UninitGrayUpdates() {
   if (_gray_window) { KillTimer(_gray_window, 1); DestroyWindow(_gray_window); _gray_window = nullptr; }
@@ -31,6 +31,6 @@ LRESULT CALLBACK WeaselTSF::_GrayWindowProc(HWND window, UINT message, WPARAM wp
     self = static_cast<WeaselTSF*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
   }
-  if (self && message == WM_TIMER) { self->_PollGrayUpdates(); return 0; }
+  if (self && (message == WM_TIMER || message == WM_APP+46)) { self->_PollGrayUpdates(); return 0; }
   return DefWindowProcW(window, message, wparam, lparam);
 }

@@ -30,7 +30,7 @@ class RimeHost {
   std::vector<Candidate> Candidates();
   Json PredictRequest(const std::string& context, int timeout_ms = 3000, bool allow_corrections = true, bool allow_associations = false,
                       bool cloud_first = false);
-  void InputChanged();
+  void InputChanged(bool local = false);
   bool Apply(const Json& response);
   bool Expire();
   std::string Select(size_t index);
@@ -42,6 +42,10 @@ class RimeHost {
   std::string GetInput() const;
   std::string Preview() const;
   Json Diagnostics() const;
+  void SetLocalPool(int limit);
+  Json RankCandidates();
+  bool ApplyRank(const Json& pool, const Json& order);
+  Json SelectedRank(int page_index);
  private:
   void CheckThread() const;
   std::string ReadCommit();

@@ -11,6 +11,7 @@ import (
 	"grayime/internal/appearance"
 	"grayime/internal/config"
 	"grayime/internal/localmodel"
+	"grayime/internal/localrank"
 	"grayime/internal/model"
 	"grayime/internal/protocol"
 	"grayime/internal/scene"
@@ -19,6 +20,7 @@ import (
 
 // Control 在设置修改时取消旧接口的请求，配置与密钥使用同一版本快照。
 type Control struct {
+	ranker           *localrank.Ranker
 	store            *config.Store
 	mu               sync.Mutex
 	provider         *model.HTTP
@@ -32,6 +34,10 @@ type Control struct {
 	appearance       *appearance.Manager
 }
 
+func (c *Control) StartRanker(ctx context.Context, root string, seal, open func([]byte) ([]byte, error)) {
+	c.ranker = localrank.New(ctx, root, c.store.Directory(), c.store.RankingOptions, seal, open)
+}
+
 func NewControl(store *config.Store) *Control {
 	executable, _ := os.Executable()
 	return &Control{store: store, active: make(map[uint64]context.CancelFunc), localModel: localmodel.New(store.Directory()), predictionGate: make(chan struct{}, 1), appearance: appearance.New(store.Directory(), filepath.Join(filepath.Dir(executable), "data"))}
@@ -41,7 +47,7 @@ func (c *Control) begin(parent context.Context, screen bool) (*model.HTTP, conte
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	view := c.store.View()
-	if !view.Options.Enabled {
+	if view.Options.Mode() != "online" || !view.Options.Enabled {
 		return nil, nil, nil, errors.New("online_disabled")
 	}
 	if screen && !view.Options.ScreenEnabled {
@@ -114,6 +120,35 @@ func (c *Control) Handle(ctx context.Context, request protocol.Request) protocol
 	response := protocol.Response{Version: 1, ID: request.ID, Status: "ok"}
 	var err error
 	switch request.Kind {
+	case "local_rank", "rank_feedback", "local_rank_status", "local_rank_calibrate", "personal_reset", "personal_import", "personal_export":
+		if c.ranker == nil {
+			err = errors.New("local_rank_unavailable")
+			break
+		}
+		switch request.Kind {
+		case "local_rank":
+			if mode, _ := c.store.RankingOptions(); mode != "local" {
+				err = errors.New("local_ranking_disabled")
+				break
+			}
+			deadline, cancel := context.WithDeadline(ctx, time.UnixMilli(request.DeadlineUnixMS))
+			defer cancel()
+			value := c.ranker.Rank(deadline, *request.LocalRank)
+			response.LocalRank = &value
+			if value.Error != "" {
+				err = errors.New(value.Error)
+			}
+		case "rank_feedback":
+			c.ranker.Feedback(*request.RankFeedback)
+		case "personal_reset", "personal_import", "personal_export":
+			err = c.ranker.Profile(ctx, request.Kind, request.ProfilePath)
+		case "local_rank_status", "local_rank_calibrate":
+			if request.Kind == "local_rank_calibrate" {
+				c.ranker.Recalibrate()
+			}
+			status := c.ranker.Status()
+			response.RankStatus, response.Calibration = &status, c.ranker.Calibration()
+		}
 	case "settings_export":
 		c.mu.Lock()
 		var archive settingsarchive.Document

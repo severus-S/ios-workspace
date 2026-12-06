@@ -9,6 +9,8 @@ import (
 
 // Options 只保存用户可编辑的设置，密钥由 Store 单独使用 DPAPI 保护。
 type Options struct {
+	RankingMode       string                     `json:"ranking_mode,omitempty"`
+	Ranking           LocalRanking               `json:"ranking"`
 	Enabled           bool                       `json:"enabled"`
 	LocalModelEnabled bool                       `json:"local_model_enabled"`
 	APIURL            string                     `json:"api_url"`
@@ -26,6 +28,75 @@ type Options struct {
 	ScreenIntervalMS  int                        `json:"screen_interval_ms"`
 	ScreenTTLMS       int                        `json:"screen_ttl_ms"`
 	ExtraBody         map[string]json.RawMessage `json:"extra_body"`
+}
+
+type LocalRanking struct {
+	Model          string   `json:"model"`
+	Device         string   `json:"device"`
+	Threads        int      `json:"threads"`
+	Pool           int      `json:"pool"`
+	BudgetMS       int      `json:"budget_ms"`
+	ContextChars   int      `json:"context_chars"`
+	PauseLearning  bool     `json:"pause_learning"`
+	DisableDynamic bool     `json:"disable_dynamic"`
+	Strength       int      `json:"strength"`
+	SceneLearning  bool     `json:"scene_learning"`
+	ExcludedApps   []string `json:"excluded_apps"`
+	RetentionDays  int      `json:"retention_days"`
+	MaxFeatures    int      `json:"max_features"`
+}
+
+func (o Options) Mode() string {
+	if o.RankingMode == "" {
+		return "local"
+	}
+	return o.RankingMode
+}
+
+func (r LocalRanking) Resolved() LocalRanking {
+	if r.Model == "" {
+		r.Model = "auto"
+	}
+	if r.Device == "" {
+		r.Device = "auto"
+	}
+	if r.Pool == 0 {
+		r.Pool = 64
+	}
+	if r.BudgetMS == 0 {
+		r.BudgetMS = 30
+	}
+	if r.ContextChars == 0 {
+		r.ContextChars = 48
+	}
+	if r.Strength == 0 {
+		r.Strength = 50
+	}
+	if r.RetentionDays == 0 {
+		r.RetentionDays = 90
+	}
+	if r.MaxFeatures == 0 {
+		r.MaxFeatures = 32768
+	}
+	return r
+}
+
+func (r LocalRanking) Validate() error {
+	r = r.Resolved()
+	if (r.Model != "auto" && r.Model != "8M" && r.Model != "25M") ||
+		(r.Device != "auto" && r.Device != "cpu" && r.Device != "cuda") ||
+		(r.Pool != 32 && r.Pool != 64 && r.Pool != 128) ||
+		r.Threads < 0 || r.Threads > 8 || r.BudgetMS < 5 || r.BudgetMS > 250 ||
+		r.ContextChars < 1 || r.ContextChars > 64 || r.Strength < 1 || r.Strength > 100 ||
+		r.RetentionDays < 1 || r.RetentionDays > 365 || r.MaxFeatures < 1024 || r.MaxFeatures > 65536 || len(r.ExcludedApps) > 64 {
+		return errors.New("invalid_local_ranking")
+	}
+	for _, app := range r.ExcludedApps {
+		if len(app) > 128 || strings.ContainsAny(app, "/\\\r\n") {
+			return errors.New("invalid_learning_exclusion")
+		}
+	}
+	return nil
 }
 
 type View struct {
@@ -48,7 +119,7 @@ type ModelsQuery struct {
 }
 
 func Defaults() Options {
-	return Options{TimeoutMS: 3000, MaxOutputTokens: 512, DebounceMS: 600, RequestIntervalMS: 1000, AllowCorrections: true, AllowAssociations: true, ContextChars: 1000,
+	return Options{RankingMode: "local", Ranking: (LocalRanking{}).Resolved(), TimeoutMS: 3000, MaxOutputTokens: 512, DebounceMS: 600, RequestIntervalMS: 1000, AllowCorrections: true, AllowAssociations: true, ContextChars: 1000,
 		ScreenIntervalMS: 5000, ScreenTTLMS: 15000, ExtraBody: make(map[string]json.RawMessage)}
 }
 
@@ -86,6 +157,14 @@ func Endpoints(apiURL, modelsURL string) (string, string, error) {
 }
 
 func (o Options) Validate() error {
+	switch o.Mode() {
+	case "local", "rime", "online":
+	default:
+		return errors.New("invalid_ranking_mode")
+	}
+	if err := o.Ranking.Validate(); err != nil {
+		return err
+	}
 	if o.RequestIntervalMS < 100 || o.RequestIntervalMS > 60000 {
 		return errors.New("invalid_request_interval")
 	}

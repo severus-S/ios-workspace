@@ -78,7 +78,10 @@ func (s *Session) Serve(ctx context.Context, conn net.Conn) error {
 			}()
 			continue
 		}
-		if request.Kind == "config_get" || request.Kind == "config_save" || request.Kind == "models" || request.Kind == "local_model_status" || request.Kind == "local_model_download" || request.Kind == "appearance_get" || request.Kind == "appearance_save" || request.Kind == "settings_export" || request.Kind == "settings_import" {
+		switch request.Kind {
+		case "local_rank", "rank_feedback", "local_rank_status", "local_rank_calibrate", "personal_reset", "personal_import", "personal_export",
+			"config_get", "config_save", "models", "local_model_status", "local_model_download",
+			"appearance_get", "appearance_save", "settings_export", "settings_import":
 			if s.control == nil {
 				response.Status, response.Error = "error", "settings_unavailable_in_demo"
 			} else {

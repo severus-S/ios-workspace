@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -89,6 +90,13 @@ func run() error {
 	defer listener.Close()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	if control != nil {
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		control.StartRanker(ctx, filepath.Join(filepath.Dir(executable), "local-ai"), config.ProtectLocalData, config.UnprotectLocalData)
+	}
 	stopClose := context.AfterFunc(ctx, func() { _ = listener.Close() })
 	defer stopClose()
 	var connections sync.WaitGroup

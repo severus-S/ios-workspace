@@ -7,23 +7,55 @@
 #include "json.hpp"
 
 namespace {
-bool PasswordScope(ITfContext* context, TfEditCookie cookie, ITfRange* anchor) {
+enum class Scope { Unknown, Text, Protected };
+Scope InputPrivacy(ITfContext* context, TfEditCookie cookie, ITfRange* anchor) {
+  wchar_t desktop[64]{};
+  const auto thread_desktop=GetThreadDesktop(GetCurrentThreadId());
+  if (thread_desktop && GetUserObjectInformationW(thread_desktop,UOI_NAME,desktop,sizeof(desktop),nullptr)
+      && _wcsicmp(desktop,L"Default")!=0) return Scope::Protected;
+  GUITHREADINFO info{sizeof(info)};
+  wchar_t control[64]{};
+  bool edit = false;
+  if (GetGUIThreadInfo(GetCurrentThreadId(),&info) && info.hwndFocus && GetClassNameW(info.hwndFocus,control,64)) {
+    edit = _wcsicmp(control,L"Edit")==0;
+    if ((edit || _wcsnicmp(control,L"RichEdit",8)==0) && (GetWindowLongPtrW(info.hwndFocus,GWL_STYLE)&(ES_PASSWORD|ES_NUMBER))) return Scope::Protected;
+  }
   com_ptr<ITfReadOnlyProperty> property;
-  if (FAILED(context->GetAppProperty(GUID_PROP_INPUTSCOPE,&property))) return false;
+  if (FAILED(context->GetAppProperty(GUID_PROP_INPUTSCOPE,&property)) || !property) return edit ? Scope::Text : Scope::Unknown;
   VARIANT value; VariantInit(&value);
-  bool password = false;
+  auto result = edit ? Scope::Text : Scope::Unknown;
   if (SUCCEEDED(property->GetValue(cookie,anchor,&value)) && value.vt == VT_UNKNOWN && value.punkVal) {
     com_ptr<ITfInputScope> scope;
     if (SUCCEEDED(value.punkVal->QueryInterface(&scope))) {
       InputScope* scopes = nullptr; UINT count = 0;
       if (SUCCEEDED(scope->GetInputScopes(&scopes,&count))) {
-        for (UINT i=0;i<count;++i) if (scopes[i] == IS_PASSWORD) password = true;
+        for (UINT i=0;i<count;++i) {
+          switch (scopes[i]) {
+            case IS_DEFAULT: case IS_TEXT: case IS_CHAT: case IS_CHAT_WITHOUT_EMOJI:
+            case IS_CHINESE_HALFWIDTH: case IS_CHINESE_FULLWIDTH:
+              result = Scope::Text;
+              break;
+            default:
+              // Credential, number, address and specialized fields all use the
+              // private path. An ordinary text scope cannot override them.
+              result = Scope::Protected;
+              break;
+          }
+          if (result==Scope::Protected) break;
+        }
         CoTaskMemFree(scopes);
       }
     }
   }
   VariantClear(&value);
-  return password;
+  return result;
+}
+std::wstring Application() {
+  wchar_t path[32768]{};
+  const DWORD size=GetModuleFileNameW(nullptr,path,static_cast<DWORD>(std::size(path)));
+  if (!size || size>=std::size(path)) return {};
+  const auto name=wcsrchr(path,L'\\');
+  return name ? name+1 : path;
 }
 bool ReadSide(ITfRange* anchor,TfEditCookie cookie,bool before,size_t limit,std::wstring& text) {
   com_ptr<ITfRange> range;
@@ -59,13 +91,19 @@ class GrayTextContextSession : public CEditSession {
         anchor->Collapse(cookie,selection.style.ase == TF_AE_START ? TF_ANCHOR_START : TF_ANCHOR_END);
       }
     }
-    if (anchor && PasswordScope(_pContext,cookie,anchor)) output["status"]="protected";
-    else if (anchor) {
-      const auto limit = static_cast<size_t>((request_&0xffff)-1);
+    const bool local = (request_&0x8000)!=0;
+    const auto scope = anchor ? InputPrivacy(_pContext,cookie,anchor) : Scope::Unknown;
+    if (scope==Scope::Protected) output["status"]="protected";
+    else if (anchor && (!local || scope==Scope::Text)) {
+      const auto limit = static_cast<size_t>((request_&0x7fff)-1);
       std::wstring before,after;
       if (ReadSide(anchor,cookie,true,limit,before) && ReadSide(anchor,cookie,false,limit,after)) {
         const auto text = gray::LimitTextContext(before,after,limit);
         output={{"status","ok"},{"before",wtou8(text.before)},{"after",wtou8(text.after)},{"truncated",text.truncated}};
+        if (local) {
+          output["learning_safe"] = scope==Scope::Text;
+          output["app"] = wtou8(Application());
+        }
       }
     }
     _pTextService->m_client.UpdateTextContext(request_>>16,u8tow(output.dump()));

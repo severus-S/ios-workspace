@@ -7,6 +7,7 @@ import (
 	"grayime/internal/appearance"
 	"grayime/internal/config"
 	"grayime/internal/localmodel"
+	"grayime/internal/localrank"
 	"grayime/internal/settingsarchive"
 )
 
@@ -83,6 +84,10 @@ type Frame struct {
 }
 
 type Request struct {
+	LocalRank        *localrank.Input          `json:"local_rank,omitempty"`
+	RankFeedback     *localrank.Feedback       `json:"rank_feedback,omitempty"`
+	ProfilePath      string                    `json:"profile_path,omitempty"`
+	Confirm          bool                      `json:"confirm,omitempty"`
 	Version          int                       `json:"version"`
 	ID               string                    `json:"id"`
 	Kind             string                    `json:"kind"`
@@ -98,6 +103,9 @@ type Request struct {
 }
 
 type Response struct {
+	LocalRank       *localrank.Result         `json:"local_rank,omitempty"`
+	RankStatus      *localrank.Metrics        `json:"rank_status,omitempty"`
+	Calibration     *localrank.Calibration    `json:"calibration,omitempty"`
 	Version         int                       `json:"version"`
 	ID              string                    `json:"id"`
 	Status          string                    `json:"status"`
@@ -129,6 +137,20 @@ func (r Request) Validate(now time.Time) error {
 		return nil
 	}
 	if r.Kind == "clear_scene" {
+		return nil
+	}
+	switch r.Kind {
+	case "local_rank_status", "local_rank_calibrate":
+		return nil
+	case "personal_reset", "personal_import", "personal_export":
+		if (r.Kind != "personal_export" && !r.Confirm) || len(r.ProfilePath) > 2048 {
+			return errors.New("invalid_profile_operation")
+		}
+		return nil
+	case "rank_feedback":
+		if r.RankFeedback == nil || len(r.RankFeedback.Receipt) == 0 || len(r.RankFeedback.Receipt) > 32 || len(r.RankFeedback.Skipped) > 12 {
+			return errors.New("invalid_rank_feedback")
+		}
 		return nil
 	}
 	if r.Kind == "config_get" || r.Kind == "local_model_status" || r.Kind == "local_model_download" || r.Kind == "appearance_get" || r.Kind == "settings_export" {
@@ -165,6 +187,19 @@ func (r Request) Validate(now time.Time) error {
 		return errors.New("invalid_deadline")
 	}
 	switch r.Kind {
+	case "local_rank":
+		p := r.LocalRank
+		if p == nil || len(p.Composition) == 0 || len(p.Composition) > 512 || len(p.Before)+len(p.After) > 512 || len(p.App) > 128 ||
+			len(p.Candidates) == 0 || len(p.Candidates) > 128 {
+			return errors.New("invalid_local_rank_input")
+		}
+		seen := make(map[int]bool, len(p.Candidates))
+		for _, c := range p.Candidates {
+			if c.ID < 0 || c.ID >= 128 || seen[c.ID] || c.Text == "" || len(c.Text) > 2048 || c.Start < 0 || c.End <= c.Start || c.End > len(p.Composition) {
+				return errors.New("invalid_local_rank_candidate")
+			}
+			seen[c.ID] = true
+		}
 	case "predict":
 		if r.Predict == nil || r.Frame != nil {
 			return errors.New("invalid_predict")

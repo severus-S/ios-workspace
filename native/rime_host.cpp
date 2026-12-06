@@ -80,23 +80,80 @@ std::vector<Candidate> RimeHost::Candidates() {
     char buffer[65536]{};
     api_->get_property(session_, "gray_candidate_spans", buffer, sizeof(buffer));
     auto spans = Json::parse(buffer);
-    if (spans.size() < static_cast<size_t>(context.menu.num_candidates)) throw std::runtime_error("candidate_metadata_missing");
+    const size_t start = static_cast<size_t>(context.menu.page_no) * context.menu.page_size;
+    if (spans.size() < start+static_cast<size_t>(context.menu.num_candidates)) throw std::runtime_error("candidate_metadata_missing");
     for (int i = 0; i < context.menu.num_candidates; ++i) {
       const auto& candidate = context.menu.candidates[i];
-      result.push_back({candidate.text, candidate.comment ? candidate.comment : "", spans[i].at("start"), spans[i].at("end"), spans[i].at("kind"), spans[i].at("native_index")});
+      const auto& span = spans[start+i];
+      result.push_back({candidate.text, candidate.comment ? candidate.comment : "", span.at("start"), span.at("end"), span.at("kind"), span.at("native_index")});
     }
   } catch (...) { api_->free_context(&context); throw; }
   api_->free_context(&context);
   return result;
 }
 
-void RimeHost::InputChanged() {
+void RimeHost::SetLocalPool(int limit) {
+  CheckThread();
+  api_->set_property(session_,"gray_local_pool",std::to_string(limit).c_str());
+}
+
+Json RimeHost::RankCandidates() {
+  CheckThread();
+  RIME_STRUCT(RimeContext, context);
+  if (api_->get_context(session_,&context)) api_->free_context(&context);
+  std::vector<char> buffer(320*1024);
+  if (!api_->get_property(session_,"gray_rank_candidates",buffer.data(),buffer.size())) return Json::array();
+  auto rows = Json::parse(buffer.data(),nullptr,false);
+  return rows.is_array() ? std::move(rows) : Json::array();
+}
+
+bool RimeHost::ApplyRank(const Json& pool, const Json& order) {
+  CheckThread();
+  if (frozen_ || !order.is_array() || order.empty() || pool.size()!=order.size() || pool.size()>128 || RankCandidates()!=pool) return false;
+  bool used[128]{};
+  std::string payload;
+  for (const auto& value : order) {
+    if (!value.is_number_integer()) return false;
+    const int id = value.get<int>();
+    if (id < 0 || static_cast<size_t>(id)>=pool.size() || used[id] || pool[id].value("id",-1)!=id) return false;
+    used[id] = true;
+    payload += std::to_string(id) + ",";
+  }
+  api_->set_property(session_,"gray_local_order",payload.c_str());
+  if (RankCandidates()==pool) return true;
+  api_->set_property(session_,"gray_local_order","cleared");
+  return false;
+}
+
+Json RimeHost::SelectedRank(int page_index) {
+  CheckThread();
+  int page_number = 0, page_size = 0, count = 0;
+  RIME_STRUCT(RimeContext, context);
+  if (!api_->get_context(session_,&context)) return nullptr;
+  if (page_index < 0) page_index = context.menu.highlighted_candidate_index;
+  page_number = context.menu.page_no; page_size = context.menu.page_size; count = context.menu.num_candidates;
+  api_->free_context(&context);
+  if (page_number < 0 || page_index < 0 || page_index >= count || page_size <= 0 || page_number*page_size+count>384) return nullptr;
+  try {
+    const auto page = Candidates();
+    const auto& chosen = page.at(page_index);
+    if (chosen.native_index < 0) return nullptr;
+    Json skipped = Json::array();
+    for (int i=0; i<page_index && skipped.size()<12; ++i) {
+      if (page[i].native_index>=0) skipped.push_back(page[i].native_index);
+    }
+    return {{"chosen",chosen.native_index},{"text",chosen.text},{"skipped",skipped},{"rank",page_number*page_size+page_index+1}};
+  } catch (...) { return nullptr; }
+}
+
+void RimeHost::InputChanged(bool local) {
   CheckThread();
   ++revision_;
   if (cloud_first_) active_ = nullptr;
   frozen_ = false;
   input_event_ms_ = NowMS();
-  api_->set_property(session_, "gray_prediction", "cleared");
+  if (!local) api_->set_property(session_, "gray_prediction", "cleared");
+  api_->set_property(session_, "gray_local_order", "");
   api_->set_property(session_, "gray_preview", "");
 }
 
@@ -267,6 +324,7 @@ void RimeHost::ChangeFocus() {
   CheckThread();
   ++focus_;
   Invalidate();
+  api_->set_property(session_, "gray_local_order", "");
   api_->set_property(session_, "gray_prediction", "cleared");
   api_->set_property(session_, "gray_preview", "");
 }

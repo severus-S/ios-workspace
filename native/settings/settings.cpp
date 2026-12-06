@@ -10,6 +10,8 @@
 #include <set>
 #include <vector>
 #include <fstream>
+#include <sstream>
+#include <iomanip>
 #include "../windows/assist_task.h"
 #include "../windows/dispatch.h"
 #include "../windows/platform.h"
@@ -22,11 +24,13 @@ constexpr UINT kDispatch = WM_APP + 91;
 constexpr UINT kSettingsChanged = WM_APP + 4212;
 enum ControlID { Enable = 101, URL, Key, ClearKey, Model, Models, ModelsURL, Timeout, Tokens, Debounce, Context,
                  Effort, DisableThinking, Extra, Save, Close, Status,
-                 NavConnection = 201, NavGeneration, NavAdvanced, NavLocal, NavAppearance, NavTransfer, NavPersonal,
+                 NavConnection = 201, NavGeneration, NavAdvanced, NavLocal, NavAppearance, NavTransfer, NavPersonal, NavLocalAI, NavLearning,
                  LocalEnable = 301, LocalDownload, LocalCancel, Interval, Corrections, Diagnostics, Associations, CloudFirst,
                  PageSize = 401, FontPoint, LabelFontPoint, CommentFontPoint, Horizontal, Theme, DarkTheme, FontFace,
                  ExportSettings = 501, ImportSettings, IncludeKey,
-                 WordSearch = 601, WordList, WordFrequency, WordSave, WordReset, WordClear, WordPrev, WordNext, WordRefresh, WordHeader };
+                 WordSearch = 601, WordList, WordFrequency, WordSave, WordReset, WordClear, WordPrev, WordNext, WordRefresh, WordHeader,
+                 RankMode = 701, RankModel, RankDevice, RankPool, RankThreads, RankBudget, RankContext, RankDynamic, RankRefresh, RankCalibrate, RankReport,
+                 LearnEnable = 801, LearnScene, LearnStrength, LearnDays, LearnFeatures, LearnExcluded, LearnReport, LearnImport, LearnExport, LearnReset };
 
 constexpr COLORREF Canvas = RGB(16,21,27), Sidebar = RGB(11,15,20), Field = RGB(23,31,40);
 constexpr COLORREF Border = RGB(42,54,66), Ink = RGB(229,235,242), Muted = RGB(134,151,168), Accent = RGB(116,210,164);
@@ -101,6 +105,8 @@ class SettingsWindow {
     Add(NavAppearance,L"BUTTON",L"候选与外观",BS_OWNERDRAW | WS_TABSTOP);
     Add(NavTransfer,L"BUTTON",L"导入与导出",BS_OWNERDRAW | WS_TABSTOP);
     Add(NavPersonal,L"BUTTON",L"个人词",BS_OWNERDRAW | WS_TABSTOP);
+    Add(NavLocalAI,L"BUTTON",L"本地 AI",BS_OWNERDRAW | WS_TABSTOP);
+    Add(NavLearning,L"BUTTON",L"个性化学习",BS_OWNERDRAW | WS_TABSTOP);
     Add(Enable, L"BUTTON", L"启用在线模型辅助", BS_AUTOCHECKBOX | WS_TABSTOP);
     Label(25, L"本地输入持续可用", true);
     Label(3, L"服务地址"); Label(31, L"基础地址，或完整的 /chat/completions、/responses", true);
@@ -177,10 +183,36 @@ class SettingsWindow {
     Add(WordReset,L"BUTTON",L"恢复自动",BS_OWNERDRAW | WS_TABSTOP);
     Add(WordClear,L"BUTTON",L"清除学习…",BS_OWNERDRAW | WS_TABSTOP);
     Add(WordPrev,L"BUTTON",L"上一页",BS_OWNERDRAW | WS_TABSTOP); Add(WordNext,L"BUTTON",L"下一页",BS_OWNERDRAW | WS_TABSTOP);
+    const DWORD combo_style=CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP|WS_VSCROLL;
+    const auto combo=[this,combo_style](int id,std::initializer_list<const wchar_t*> choices) {
+      Add(id,L"COMBOBOX",L"",combo_style);
+      for (auto choice : choices) SendMessageW(controls_[id],CB_ADDSTRING,0,reinterpret_cast<LPARAM>(choice));
+    };
+    combo(RankMode,{L"本地 AI 全量排序",L"传统 Rime 排序",L"在线 AI 辅助"});
+    combo(RankModel,{L"自动选择",L"8M",L"25M"});
+    combo(RankDevice,{L"自动（最快）",L"CPU",L"NVIDIA GPU（需要兼容运行库）"});
+    combo(RankPool,{L"32",L"64",L"128"});
+    const wchar_t* rank_labels[]={L"排序模式",L"模型",L"推理设备",L"候选池大小",L"CPU 线程（0 为自动）",L"延迟预算 / ms",L"上下文 / 字"};
+    for (int i=0;i<7;++i) Label(1000+i,rank_labels[i],true);
+    for (int id : {RankThreads,RankBudget,RankContext,LearnStrength,LearnDays,LearnFeatures}) Add(id,L"EDIT",L"",ES_NUMBER|ES_AUTOHSCROLL|WS_TABSTOP);
+    Add(RankDynamic,L"BUTTON",L"允许根据延迟切换后端",BS_AUTOCHECKBOX|WS_TABSTOP);
+    Add(RankRefresh,L"BUTTON",L"刷新状态",BS_OWNERDRAW|WS_TABSTOP);
+    Add(RankCalibrate,L"BUTTON",L"重新校准",BS_OWNERDRAW|WS_TABSTOP);
+    Add(RankReport,L"EDIT",L"",ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL|WS_TABSTOP);
+    Add(LearnEnable,L"BUTTON",L"自动学习已确认的选词",BS_AUTOCHECKBOX|WS_TABSTOP);
+    Add(LearnScene,L"BUTTON",L"按应用场景学习",BS_AUTOCHECKBOX|WS_TABSTOP);
+    Label(1010,L"学习强度 / 1–100",true); Label(1011,L"保留天数 / 1–365",true); Label(1012,L"参数数量上限 / 1024–65536",true);
+    Label(1013,L"排除应用（用逗号分隔，例如 notepad.exe）",true);
+    Add(LearnExcluded,L"EDIT",L"",ES_AUTOHSCROLL|WS_TABSTOP);
+    Label(1014,L"参数在本机加密保存。受保护或无法确认的输入框跳过学习。",true);
+    Add(LearnReport,L"EDIT",L"",ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL|WS_TABSTOP);
+    Add(LearnImport,L"BUTTON",L"导入…",BS_OWNERDRAW|WS_TABSTOP);
+    Add(LearnExport,L"BUTTON",L"导出…",BS_OWNERDRAW|WS_TABSTOP);
+    Add(LearnReset,L"BUTTON",L"重置…",BS_OWNERDRAW|WS_TABSTOP);
     Add(Save, L"BUTTON", L"保存设置", BS_OWNERDRAW | WS_TABSTOP);
     Add(Close, L"BUTTON", L"关闭", BS_OWNERDRAW | WS_TABSTOP);
     Label(Status, L"正在读取设置…", true);
-    for (int id : {Model, Effort, Theme, DarkTheme}) {
+    for (int id : {Model, Effort, Theme, DarkTheme,RankMode,RankModel,RankDevice,RankPool}) {
       SetWindowTheme(controls_[id], L"", L"");
       SendMessageW(controls_[id], CB_SETITEMHEIGHT, -1, S(24)); SendMessageW(controls_[id], CB_SETITEMHEIGHT, 0, S(30));
       COMBOBOXINFO info{sizeof(info)};
@@ -194,8 +226,8 @@ class SettingsWindow {
   void Place(int id, int x, int y, int w, int h) { MoveWindow(controls_[id], S(x), S(y), S(w), S(h), TRUE); }
   void Box(int id, int x, int y, int w, int h = 40) {
     frames_[id] = {S(x), S(y), S(x+w), S(y+h)};
-    if (id == Model || id == Effort || id == Theme || id == DarkTheme) Place(id, x+2, y+5, w-4, 220);
-    else if (id == Extra) Place(id, x+12, y+12, w-24, h-24);
+    if (id == Model || id == Effort || id == Theme || id == DarkTheme || (id>=RankMode && id<=RankPool)) Place(id, x+2, y+5, w-4, 220);
+    else if (id == Extra || id == RankReport || id == LearnReport) Place(id, x+12, y+10, w-24, h-20);
     else Place(id, x+12, y+10, w-24, 21);
   }
   void Layout() {
@@ -204,9 +236,9 @@ class SettingsWindow {
     int width = MulDiv(client.right, 96, static_cast<int>(dpi_)) - 250;
     int height = MulDiv(client.bottom, 96, static_cast<int>(dpi_));
     const int x = 214;
-    std::set<int> visible{1,2,20,21,22,Save,Close,Status,NavConnection,NavGeneration,NavAdvanced,NavLocal,NavAppearance,NavTransfer,NavPersonal};
+    std::set<int> visible{1,2,20,21,22,Save,Close,Status,NavConnection,NavGeneration,NavAdvanced,NavLocal,NavAppearance,NavTransfer,NavPersonal,NavLocalAI,NavLearning};
     if (page_ < 4) { visible.insert(page_ == 3 ? LocalEnable : Enable); visible.insert(25); }
-    if (page_ >= 5) visible.erase(Save);
+    if (page_ == 5 || page_ == 6) visible.erase(Save);
     frames_.clear();
     if (page_ == 0) visible.insert({3,4,5,23,24,31,32,33,URL,Key,ClearKey,Model,Models});
     else if (page_ == 1) visible.insert({7,8,9,10,11,36,50,52,53,Timeout,Tokens,Debounce,Context,Effort,DisableThinking,Interval,Corrections,Diagnostics,Associations,CloudFirst});
@@ -214,13 +246,15 @@ class SettingsWindow {
     else if (page_ == 3) { visible.insert({40,41,42,43,44,45,46,LocalDownload}); if (download_active_) visible.insert(LocalCancel); }
     else if (page_ == 4) visible.insert({60,61,62,63,64,65,66,67,PageSize,FontPoint,LabelFontPoint,CommentFontPoint,Theme,DarkTheme,FontFace,Horizontal});
     else if (page_ == 5) visible.insert({70,71,72,73,74,IncludeKey,ExportSettings,ImportSettings});
-    else visible.insert({80,81,82,83,84,85,WordSearch,WordList,WordFrequency,WordSave,WordReset,WordClear,WordPrev,WordNext,WordRefresh});
+    else if (page_ == 6) visible.insert({80,81,82,83,84,85,WordSearch,WordList,WordFrequency,WordSave,WordReset,WordClear,WordPrev,WordNext,WordRefresh});
+    else if (page_ == 7) visible.insert({1000,1001,1002,1003,1004,1005,1006,RankMode,RankModel,RankDevice,RankPool,RankThreads,RankBudget,RankContext,RankDynamic,RankRefresh,RankCalibrate,RankReport});
+    else visible.insert({1010,1011,1012,1013,1014,LearnEnable,LearnScene,LearnStrength,LearnDays,LearnFeatures,LearnExcluded,LearnReport,LearnImport,LearnExport,LearnReset});
     for (auto [id, control] : controls_) ShowWindow(control, visible.count(id) ? SW_SHOWNA : SW_HIDE);
-    const wchar_t* titles[] = {L"连接与模型", L"生成设置", L"高级参数", L"本地增强",L"候选与外观",L"导入与导出",L"个人词"};
-    const wchar_t* descriptions[] = {L"配置服务与模型，让输入更贴近当前语境。", L"调整响应节奏、文字语境与模型的思考方式。", L"为不同的服务配置独立地址和自定义请求参数。", L"为日常中文输入选择可选的离线语法模型。",L"调整候选数量、字号、排列方式和配色。",L"将当前配置保存为文件，或从文件恢复。",L"管理个人导入词、自定义短语和本机学习记录。"};
+    const wchar_t* titles[] = {L"连接与模型", L"生成设置", L"高级参数", L"本地增强",L"候选与外观",L"导入与导出",L"个人词",L"本地 AI",L"个性化学习"};
+    const wchar_t* descriptions[] = {L"配置在线辅助模式使用的服务与模型。", L"调整响应节奏、文字语境与模型的思考方式。", L"为不同的服务配置独立地址和自定义请求参数。", L"为日常中文输入选择可选的离线语法模型。",L"调整候选数量、字号、排列方式和配色。",L"将当前配置保存为文件，或从文件恢复。",L"管理个人导入词、自定义短语和本机学习记录。",L"选择候选排序模式，查看设备与校准结果。",L"管理本地排序模型的学习和存储。"};
     SetWindowTextW(controls_[20], titles[page_]); SetWindowTextW(controls_[2], descriptions[page_]);
     Place(1, 25, 28, 140, 40); Place(21, 26, 73, 140, 18); Place(22, 26, height-42, 140, 20);
-    for (int i = 0; i < 7; ++i) Place(NavConnection+i, 12, 142+i*52, 156, 44);
+    for (int i = 0; i < 9; ++i) Place(NavConnection+i, 12, 132+i*45, 156, 38);
     SetWindowTextW(controls_[Save],page_==4 ? L"保存并应用" : L"保存设置");
     EnableWindow(controls_[Save],!transfer_busy_ && !appearance_deploy_ && (page_!=4 || appearance_loaded_));
     for (int id : {ExportSettings,ImportSettings,IncludeKey}) EnableWindow(controls_[id],!transfer_busy_ && !appearance_deploy_ && view_.contains("options"));
@@ -256,7 +290,7 @@ class SettingsWindow {
       Place(70,x,167,width,26); Place(71,x,207,width,42);
       Place(IncludeKey,x,267,width,26); Place(72,x,305,width,42); Place(ExportSettings,x,361,150,40);
       Place(73,x,443,width,26); Place(74,x,483,width,42); Place(ImportSettings,x,541,150,40);
-    } else {
+    } else if (page_ == 6) {
       Place(80,x,130,width,20); Box(WordSearch,x,160,width-100);Place(WordRefresh,x+width-88,160,88,40);
       Place(WordList,x,210,width,176);
       const int proportions[]={35,33,16,16}; for (int i=0;i<4;++i) ListView_SetColumnWidth(controls_[WordList],i,S((width-20)*proportions[i]/100));
@@ -264,6 +298,26 @@ class SettingsWindow {
       Place(82,x,442,width,24); Place(83,x,470,width,22); Place(84,x,496,118,18);
       Box(WordFrequency,x,522,136);Place(WordSave,x+148,522,105,40);Place(WordReset,x+265,522,110,40);Place(WordClear,x+387,522,width-387,40);
       Place(85,x,574,width,28); UpdateWordControls();
+    } else if (page_ == 7) {
+      const int column=(width-24)/2;
+      for (int i=0;i<7;++i) {
+        const int left=x+(i%2)*(column+24),top=115+(i/2)*65;
+        Place(1000+i,left,top,column,20); Box(RankMode+i,left,top+21,column,36);
+      }
+      Place(RankDynamic,x+column+24,327,column,32);
+      Place(RankRefresh,x,379,106,34); Place(RankCalibrate,x+118,379,108,34);
+      Box(RankReport,x,426,width,std::max(82,height-493));
+    } else {
+      const int column=(width-24)/2;
+      Place(LearnEnable,x,115,column,25); Place(LearnScene,x+column+24,115,column,25);
+      for (int i=0;i<3;++i) {
+        const int left=x+(i%2)*(column+24),top=153+(i/2)*60;
+        Place(1010+i,left,top,column,18); Box(LearnStrength+i,left,top+19,column,36);
+      }
+      Place(1013,x,275,width,20); Box(LearnExcluded,x,297,width,36);
+      Place(1014,x,346,width,25);
+      Place(LearnExport,x,380,100,34); Place(LearnImport,x+110,380,100,34); Place(LearnReset,x+220,380,100,34);
+      Box(LearnReport,x,426,width,std::max(82,height-493));
     }
     Place(Status, x, height-56, width-246, 38); Place(Close, x+width-222, height-58, 80, 38); Place(Save, x+width-130, height-58, 130, 38);
     InvalidateRect(hwnd_, nullptr, TRUE);
@@ -316,6 +370,31 @@ class SettingsWindow {
   void ApplyView(const gray::Json& view) {
     loading_ = true;
     view_ = view; const auto& options = view.at("options");
+    const auto rank=options.value("ranking",gray::Json::object());
+    const auto mode=options.value("ranking_mode",std::string("local"));
+    SendMessageW(controls_[RankMode],CB_SETCURSEL,mode=="rime" ? 1 : mode=="online" ? 2 : 0,0);
+    const auto model=rank.value("model",std::string());
+    SendMessageW(controls_[RankModel],CB_SETCURSEL,model=="8M" ? 1 : model=="25M" ? 2 : 0,0);
+    const auto device=rank.value("device",std::string());
+    SendMessageW(controls_[RankDevice],CB_SETCURSEL,device=="cpu" ? 1 : device=="cuda" ? 2 : 0,0);
+    const auto pool=rank.value("pool",64);
+    SendMessageW(controls_[RankPool],CB_SETCURSEL,pool==32 ? 0 : pool==128 ? 2 : 1,0);
+    const auto rank_number=[&](int id,const char* key,int default_value) {
+      int value=rank.value(key,default_value);
+      Text(id,std::to_string(value>0 ? value : default_value));
+    };
+    rank_number(RankThreads,"threads",0); rank_number(RankBudget,"budget_ms",30); rank_number(RankContext,"context_chars",48);
+    rank_number(LearnStrength,"strength",50); rank_number(LearnDays,"retention_days",90); rank_number(LearnFeatures,"max_features",32768);
+    SendMessageW(controls_[RankDynamic],BM_SETCHECK,rank.value("disable_dynamic",false) ? BST_UNCHECKED : BST_CHECKED,0);
+    SendMessageW(controls_[LearnEnable],BM_SETCHECK,rank.value("pause_learning",false) ? BST_UNCHECKED : BST_CHECKED,0);
+    SendMessageW(controls_[LearnScene],BM_SETCHECK,rank.value("scene_learning",false) ? BST_CHECKED : BST_UNCHECKED,0);
+    std::string exclusions;
+    const auto excluded=rank.value("excluded_apps",gray::Json::array());
+    if (excluded.is_array()) for (const auto& app : excluded) {
+      if (!exclusions.empty()) exclusions += ", ";
+      exclusions += app.get<std::string>();
+    }
+    Text(LearnExcluded,exclusions);
     SendMessageW(controls_[Enable], BM_SETCHECK, options.value("enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(controls_[LocalEnable], BM_SETCHECK, options.value("local_model_enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(controls_[Corrections], BM_SETCHECK, options.value("allow_corrections", true) ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -371,6 +450,22 @@ class SettingsWindow {
     if (transfer_busy_ || appearance_deploy_) return;
     if (!view_.contains("options")) { StatusText(L"尚未读取设置，请稍后重试。"); return; }
     auto options = view_["options"];
+    const auto selected=[this](int id) { return std::max<LRESULT>(0,SendMessageW(controls_[id],CB_GETCURSEL,0,0)); };
+    const auto checked=[this](int id) { return SendMessageW(controls_[id],BM_GETCHECK,0,0)==BST_CHECKED; };
+    const char* modes[]={"local","rime","online"},*models[]={"auto","8M","25M"},*devices[]={"auto","cpu","cuda"};
+    const int sizes[]={32,64,128};
+    options["ranking_mode"] = modes[selected(RankMode)];
+    gray::Json excluded=gray::Json::array();
+    std::istringstream names(Text(LearnExcluded));
+    std::string item;
+    while (std::getline(names,item,',')) {
+      const auto first=item.find_first_not_of(" \t"),last=item.find_last_not_of(" \t");
+      if (first!=std::string::npos) excluded.push_back(item.substr(first,last-first+1));
+    }
+    options["ranking"]={{"model",models[selected(RankModel)]},{"device",devices[selected(RankDevice)]},{"pool",sizes[selected(RankPool)]},
+       {"threads",Number(RankThreads)},{"budget_ms",Number(RankBudget)},{"context_chars",Number(RankContext)},
+       {"disable_dynamic",!checked(RankDynamic)},{"pause_learning",!checked(LearnEnable)},{"scene_learning",checked(LearnScene)},
+       {"strength",Number(LearnStrength)},{"retention_days",Number(LearnDays)},{"max_features",Number(LearnFeatures)},{"excluded_apps",excluded}};
     options["enabled"] = SendMessageW(controls_[Enable], BM_GETCHECK, 0, 0) == BST_CHECKED;
     options["local_model_enabled"] = SendMessageW(controls_[LocalEnable], BM_GETCHECK, 0, 0) == BST_CHECKED;
     options["api_url"] = Text(URL); options["models_url"] = Text(ModelsURL); options["model"] = Text(Model);
@@ -391,14 +486,83 @@ class SettingsWindow {
       if (auto server = FindWindowExW(HWND_MESSAGE, nullptr, L"GrayIMEPredictionController", nullptr)) PostMessageW(server, kSettingsChanged, 0, 0);
     });
   }
+  void RefreshRanking(bool recalibrate=false) {
+    Submit({{"kind",recalibrate ? "local_rank_calibrate" : "local_rank_status"}},[this,recalibrate](gray::Json response) {
+      if (!Good(response)) return;
+      const auto status=response.value("rank_status",gray::Json::object());
+      const auto learn=status.value("learning",gray::Json::object());
+      const auto quality=status.value("helper_latency",gray::Json::object());
+      std::wostringstream report,learning;
+      report << std::fixed << std::setprecision(2);
+      if (status.value("model_loaded",false)) {
+        report << L"模型 " << gray::Wide(status.value("model_name","")) << L" / " << gray::Wide(status.value("model_version","").substr(0,12))
+          << L" · " << status.value("model_size",0)/1048576.0 << L" MiB\r\n"
+          << gray::Wide(status.value("execution_provider","")) << L" · CPU 线程 " << status.value("cpu_threads",0) << L"\r\n"
+          << L"已评分 " << status.value("candidates_scored",0) << L" / " << status.value("candidates_generated",0)
+          << L" · 最近推理 " << status.value("inference_ms",0.0) << L" ms · 缓存命中 " << 100*status.value("cache_hit_rate",0.0) << L"%\r\n";
+        if (quality.value("p95_ms",0.0)>0) report << L"协助进程 P50 / P95 / P99  " << quality.value("p50_ms",0.0)
+            << L" / " << quality.value("p95_ms",0.0) << L" / " << quality.value("p99_ms",0.0) << L" ms\r\n";
+      } else report << L"本地模型尚未就绪。\r\n";
+      const auto unavailable=status.value("requested_backend_unavailable",std::string());
+      if (!unavailable.empty()) report << L"后端状态  " << gray::Wide(unavailable) << L"\r\n";
+      std::ifstream diagnostics(directory_/L"prediction-status.json");
+      const auto published=gray::Json::parse(diagnostics,nullptr,false);
+      if (published.is_object() && published.value("ranking_mode","")=="local") {
+        report << L"按键至候选发布 P95 " << published.value("latency_p95_ms",0.0) << L" ms · 回退 "
+          << published.value("fallback_count",0) << L" · 后端切换 " << status.value("backend_switch_count",0) << L"\r\n";
+      }
+      const auto benchmark=response.value("calibration",gray::Json::object());
+      if (benchmark.is_object() && benchmark.contains("trials")) {
+        report << L"最近校准 " << gray::Wide(benchmark.value("time","").substr(0,19)) << L"\r\n";
+        const auto best=benchmark.value("best",gray::Json::object());
+        report << L"自动配置（64 条） " << gray::Wide(best.value("model","")) << L" / " << gray::Wide(best.value("provider",""))
+          << L" / " << best.value("threads",0) << L" 线程\r\n";
+        for (const auto& trial : benchmark.at("trials")) {
+          report << gray::Wide(trial.value("model","")) << L"  " << gray::Wide(trial.value("provider",""))
+            << L"  " << trial.value("threads",0) << L" 线程  " << trial.value("pool",0) << L" 条  ";
+          const auto reason=trial.value("unavailable",std::string());
+          if (reason.empty()) report << L"P95 " << trial.value("p95_ms",0.0) << L" ms";
+          else report << gray::Wide(reason);
+          report << L"\r\n";
+        }
+      } else report << L"校准结果暂无。\r\n";
+      Text(RankReport,gray::UTF8(report.str()));
+      learning << (learn.value("learning_enabled",false) ? L"学习已开启" : L"学习已暂停")
+        << L" · 样本 " << learn.value("training_samples",0) << L" · 更新 " << learn.value("model_updates",0)
+        << L" · 待处理 " << learn.value("pending_training_samples",0) << L"\r\n"
+        << L"模型版本 " << learn.value("personalization_version",0) << L" · 文件 " << learn.value("personal_model_size",0) << L" 字节\r\n";
+      if (learn.value("training_samples",0)>0) {
+        learning << L"最近训练 " << gray::Wide(learn.value("last_training_time","").substr(0,19)) << L"\r\n";
+        if (learn.contains("first_candidate_selection_rate") && learn["first_candidate_selection_rate"].is_number())
+          learning << L"空格首选反馈 " << std::fixed << std::setprecision(1) << 100*learn["first_candidate_selection_rate"].get<double>() << L"%\r\n";
+        if (learn.contains("correction_rate") && learn["correction_rate"].is_number())
+          learning << L"显式跳过反馈 " << 100*learn["correction_rate"].get<double>() << L"%\r\n";
+      } else learning << L"样本不足\r\n";
+      if (learn.value("storage_error",false)) learning << L"个人模型保存失败。\r\n";
+      Text(LearnReport,gray::UTF8(learning.str()));
+      if (recalibrate) StatusText(L"校准已排队。完成后可刷新查看结果。");
+    });
+  }
+  void PersonalFile(int id) {
+    const bool reset=id==LearnReset,exporting=id==LearnExport;
+    const auto path=reset ? std::filesystem::path{} : gray::SettingsFileDialog(hwnd_,exporting,true);
+    if (!reset && path.empty()) return;
+    if (!exporting && MessageBoxW(hwnd_,reset ? L"清除已学习的本地排序参数？" : L"用此文件覆盖本地排序参数？",
+      L"确认个人模型变更",MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
+    Submit({{"kind",reset ? "personal_reset" : exporting ? "personal_export" : "personal_import"},
+       {"profile_path",gray::UTF8(path.wstring())},{"confirm",!exporting}},[this](gray::Json response) {
+      if (Good(response)) { StatusText(L"个人模型操作完成。"); RefreshRanking(); }
+    });
+  }
   void Command(int id, int notification) {
     if (loading_) return;
     try {
-      if (id >= NavConnection && id <= NavPersonal && notification == BN_CLICKED) {
+      if (id >= NavConnection && id <= NavLearning && notification == BN_CLICKED) {
         page_ = id-NavConnection; Layout();
         if (page_==3) Submit({{"kind","local_model_status"}},[this](gray::Json response) { if (Good(response)) ApplyLocalModel(response.value("local_model",gray::Json::object())); });
         if (page_==4 && !appearance_loaded_) Submit({{"kind","appearance_get"}},[this](gray::Json response) { if (Good(response)) ApplyAppearance(response.at("appearance")); });
         if (page_==6) ScheduleWordSearch(false);
+        if (page_>=7) RefreshRanking();
         return;
       }
       if ((id == URL || id == Key || id == ModelsURL) && notification == EN_CHANGE) ++form_version_;
@@ -428,7 +592,9 @@ class SettingsWindow {
       if (id == WordSave) ChangeWord(L"weight");
       if (id == WordReset) ChangeWord(L"reset");
       if (id == WordClear) ChangeWord(L"clear");
-      if (id == Save || id == IDOK) { if (page_==4) SaveAppearance(); else if (page_<5) SaveSettings(); else if (page_==6 && GetFocus()==controls_[WordFrequency]) ChangeWord(L"weight"); }
+      if (id==RankRefresh || id==RankCalibrate) RefreshRanking(id==RankCalibrate);
+      if (id==LearnImport || id==LearnExport || id==LearnReset) PersonalFile(id);
+      if (id == Save || id == IDOK) { if (page_==4) SaveAppearance(); else if (page_<5 || page_>=7) SaveSettings(); else if (page_==6 && GetFocus()==controls_[WordFrequency]) ChangeWord(L"weight"); }
       if (id == Close || id == IDCANCEL) DestroyWindow(hwnd_);
     } catch (const std::exception&) { StatusText(L"字段格式有误，请检查数字和高级参数 JSON。"); }
   }
@@ -646,7 +812,7 @@ class SettingsWindow {
       }
       return;
     }
-    const bool tab = item->CtlID >= NavConnection && item->CtlID <= NavPersonal;
+    const bool tab = item->CtlID >= NavConnection && item->CtlID <= NavLearning;
     const bool selected = tab && static_cast<int>(item->CtlID)-NavConnection == page_;
     const bool primary = item->CtlID == Save;
     const bool disabled = !!(item->itemState & ODS_DISABLED);

@@ -6,17 +6,17 @@
 #include "../windows/platform.h"
 
 namespace gray {
-inline std::filesystem::path SettingsFileDialog(HWND owner, bool save) {
+inline std::filesystem::path SettingsFileDialog(HWND owner, bool save, bool personal = false) {
   Microsoft::WRL::ComPtr<IFileDialog> dialog;
   const auto cls = save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog;
   if (FAILED(CoCreateInstance(cls,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog))))
     throw std::runtime_error("无法打开文件选择窗口");
   DWORD flags=0; dialog->GetOptions(&flags);
   dialog->SetOptions(flags | FOS_FORCEFILESYSTEM | (save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
-  const COMDLG_FILTERSPEC filters[]={{L"Gray-IME 配置 (*.json)",L"*.json"}};
-  dialog->SetFileTypes(1,filters); dialog->SetDefaultExtension(L"json");
-  dialog->SetTitle(save ? L"导出 Gray-IME 配置" : L"导入 Gray-IME 配置");
-  if (save) dialog->SetFileName(L"Gray-IME-settings.json");
+  const COMDLG_FILTERSPEC filters[]={{personal ? L"Gray-IME 个人模型 (*.dpapi)" : L"Gray-IME 配置 (*.json)",personal ? L"*.dpapi" : L"*.json"}};
+  dialog->SetFileTypes(1,filters); dialog->SetDefaultExtension(personal ? L"dpapi" : L"json");
+  dialog->SetTitle(personal ? (save ? L"导出个人模型" : L"导入个人模型") : (save ? L"导出 Gray-IME 配置" : L"导入 Gray-IME 配置"));
+  if (save) dialog->SetFileName(personal ? L"Gray-IME-personalization.dpapi" : L"Gray-IME-settings.json");
   const auto shown=dialog->Show(owner);
   if (shown==HRESULT_FROM_WIN32(ERROR_CANCELLED)) return {};
   Microsoft::WRL::ComPtr<IShellItem> item;

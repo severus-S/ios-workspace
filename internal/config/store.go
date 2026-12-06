@@ -23,6 +23,12 @@ type Store struct {
 
 func (s *Store) Directory() string { return filepath.Dir(s.path) }
 
+func (s *Store) RankingOptions() (string, LocalRanking) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.value.Options.Mode(), s.value.Options.Ranking.Resolved()
+}
+
 func Open(directory string) (*Store, error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err

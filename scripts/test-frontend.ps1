@@ -1,4 +1,4 @@
-param([string]$PackageDirectory, [switch]$TSF, [switch]$SettingsOnly, [switch]$Responses, [switch]$TSFOnly, [switch]$EmojiOnly, [switch]$EnhancementOnly, [switch]$PersonalOnly, [string]$DataDirectory)
+param([string]$PackageDirectory, [switch]$TSF, [switch]$SettingsOnly, [switch]$Responses, [switch]$TSFOnly, [switch]$EmojiOnly, [switch]$EnhancementOnly, [switch]$PersonalOnly, [switch]$LocalRankOnly, [string]$DataDirectory)
 $ErrorActionPreference = 'Stop'
 $testRoot = Split-Path -Parent $PSScriptRoot
 if (-not $PackageDirectory) { $PackageDirectory = 'release/Gray-IME-' + (Get-Content -Raw -LiteralPath (Join-Path $testRoot 'VERSION')).Trim() }
@@ -26,6 +26,7 @@ try {
     elseif ($EmojiOnly) { $probeArguments += '--emoji-only' }
     elseif ($EnhancementOnly) { $probeArguments += '--enhancement-only' }
     elseif ($PersonalOnly) { $probeArguments += '--personal-only' }
+    elseif ($LocalRankOnly) { $probeArguments += '--local-rank-only' }
     & (Join-Path $testRoot 'build/gray-frontend-probe.exe') @probeArguments
     if ($LASTEXITCODE -ne 0) { throw "前端验证退出码为 $LASTEXITCODE，记录位于 $testDirectory" }
 } finally {

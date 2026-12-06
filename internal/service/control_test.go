@@ -36,6 +36,7 @@ func TestManagedPredictionsAreSerialAndSpaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := config.Defaults()
+	options.RankingMode = "online"
 	options.Enabled = true
 	options.APIURL = server.URL
 	options.Model = "fixture"

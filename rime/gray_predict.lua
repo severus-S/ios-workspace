@@ -33,7 +33,7 @@ function M.filter.init(env)
   local dictionary = env.engine.schema.config:get_string("gray_prediction/reading_dictionary")
   env.reverse = ReverseDb("build/" .. dictionary .. ".reverse.bin")
   env.property_connection = context.property_update_notifier:connect(function(ctx, name)
-    if name ~= "gray_prediction" or ctx:get_property(name) == "" then return end
+    if (name ~= "gray_prediction" and name ~= "gray_local_order") or ctx:get_property(name) == "" then return end
     -- set_property 由原生宿主在引擎线程调用，刷新不需要模拟按键。
     env.refreshing = true
     ctx:refresh_non_confirmed_composition()
@@ -44,11 +44,13 @@ function M.filter.init(env)
     if ctx.input ~= env.last_input or ctx.caret_pos ~= env.last_caret then
       env.last_input, env.last_caret = ctx.input, ctx.caret_pos
       ctx:set_property("gray_prediction", "")
+      ctx:set_property("gray_local_order", "")
       ctx:set_property("gray_preview", "")
     end
   end)
   env.select_connection = context.select_notifier:connect(function(ctx)
     ctx:set_property("gray_prediction", "")
+    ctx:set_property("gray_local_order", "")
     ctx:set_property("gray_preview", "")
   end)
 end
@@ -59,8 +61,95 @@ function M.filter.fini(env)
   env.select_connection:disconnect()
 end
 
+local function ordinary(candidate)
+  local original = candidate:get_genuine()
+  local kind = original and original.type or candidate.type
+  if kind ~= "phrase" and kind ~= "sentence" and kind ~= "user_phrase" and kind ~= "completion"
+      and kind ~= "correction" and kind ~= "gray_personal" and kind ~= "gray_learned" then return false end
+  for _, cp in utf8.codes(candidate.text) do
+    if cp >= 0x3400 and cp <= 0x9fff or cp >= 0xf900 and cp <= 0xfaff or cp >= 0x20000 and cp <= 0x323af then
+      return true
+    end
+  end
+  return false
+end
+
+local function local_rank(translation, env, context, limit)
+  local buffered, native, rows, spans = {}, {}, {}, {}
+  local seen, rank_ids = {}, {}
+  local ordinary_count = 0
+  local function identity(c) return c.text .. ":" .. c.start .. ":" .. c._end end
+  local function emit(c, id)
+    -- Only the scoring window needs identity metadata. Tail candidates stay in
+    -- the original stream and are still indexed by Rime when the user pages.
+    if #spans < 384 then
+      spans[#spans+1] = string.format('{"start":%d,"end":%d,"kind":"native","native_index":%d}', c.start, c._end, id or -1)
+      context:set_property("gray_candidate_spans", "[" .. table.concat(spans, ",") .. "]")
+    end
+    yield(c)
+  end
+  local function flush()
+    -- Reuse dictionary injections and native objects from the established filter.
+    for _, c in ipairs(learning.rank(buffered, context, env.reverse)) do
+      local key = identity(c)
+      if not seen[key] then
+        seen[key] = true
+        native[#native+1] = c
+        if #rows < limit and ordinary(c) and c._end > c.start and c._end <= #context.input then
+          local id = #rows
+          rank_ids[#native] = id
+          rows[#rows+1] = string.format('{"id":%d,"text":%s,"start":%d,"end":%d,"type":%s}',
+            id, quote(c.text), c.start, c._end, quote(c.type or ""))
+        end
+      end
+    end
+    context:set_property("gray_rank_candidates", "[" .. table.concat(rows, ",") .. "]")
+    local sequence, used, objects = {}, {}, {}
+    for index, id in pairs(rank_ids) do objects[id] = native[index] end
+    local order = context:get_property("gray_local_order") or ""
+    for value in order:gmatch("(%d+),") do
+      local id = tonumber(value)
+      if not objects[id] or used[id] then sequence = {}; break end
+      used[id] = true
+      sequence[#sequence+1] = id
+    end
+    if #sequence ~= #rows then sequence = {} end
+    local position = 1
+    for index, c in ipairs(native) do
+      local id = rank_ids[index]
+      if id and #sequence > 0 then
+        id = sequence[position]
+        c = objects[id]
+        position = position+1
+      end
+      emit(c,id)
+    end
+  end
+  context:set_property("gray_candidate_spans", "[]")
+  context:set_property("gray_rank_candidates", "[]")
+  local flushed = false
+  for candidate in translation:iter() do
+    if not flushed and ordinary_count < limit and #buffered < 256 then
+      buffered[#buffered+1] = candidate
+      if ordinary(candidate) then ordinary_count = ordinary_count+1 end
+    else
+      if not flushed then flush(); flushed = true end
+      local key = identity(candidate)
+      if not seen[key] then
+        -- Rime's upstream uniquifier handles tail-to-tail duplicates.
+        emit(candidate)
+      end
+    end
+  end
+  if not flushed then flush() end
+end
+
 function M.filter.func(translation, env)
   local context = env.engine.context
+  local limit = tonumber(context:get_property("gray_local_pool"))
+  if (limit == 32 or limit == 64 or limit == 128) and context.input:match("^[a-z']+$") then
+    return local_rank(translation, env, context, limit)
+  end
   local words = predictions(context)
   local cloud_first = context:get_property("gray_cloud_first") == "1"
   local buffered, spans = {}, {}

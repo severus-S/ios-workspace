@@ -64,8 +64,8 @@ struct Input {
   void Clear() { client.ClearComposition(); client.FocusOut(); client.FocusIn(); before.clear(); after.clear(); }
   void ProvideContext() {
     const auto request=client.ContextRequest();if (!request) return;
-    const auto text=gray::LimitTextContext(before,after,(request&0xffff)-1);
-    Require(client.UpdateTextContext(request>>16,gray::Wide(Json{{"status","ok"},{"before",gray::UTF8(text.before)},{"after",gray::UTF8(text.after)},{"truncated",text.truncated}}.dump())),"context_ipc_failed");
+    const auto text=gray::LimitTextContext(before,after,(request&0x7fff)-1);
+    Require(client.UpdateTextContext(request>>16,gray::Wide(Json{{"status","ok"},{"before",gray::UTF8(text.before)},{"after",gray::UTF8(text.after)},{"truncated",text.truncated},{"learning_safe",true},{"app","gray-frontend-probe.exe"}}.dump())),"context_ipc_failed");
   }
   Json Candidates() {
     Json result = Json::array();
@@ -228,6 +228,7 @@ void CheckEnhancement(Input& input, const std::filesystem::path& package,
   auto view = Control({{"kind","config_get"}});
   Require(view["local_model"].value("installed",false),"enhancement_model_missing");
   auto options = view["config"]["options"];
+  options["ranking_mode"]="online";
   options["enabled"]=true; options["api_url"]=endpoint; options["model"]="fixture-fast";
   options["allow_associations"]=true;
   auto controller=FindWindowExW(HWND_MESSAGE,nullptr,L"GrayIMEPredictionController",nullptr);
@@ -324,6 +325,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 5 && std::wstring(argv[4]) == L"--settings-only") {
       Launch(package/L"gray-assist.exe", L"--data-dir "+gray::QuoteArgument(data.wstring())+L" --pipe "+gray::QuoteArgument(gray::AssistPipeName()), desktop_name, server);
       auto options = Control({{"kind","config_get"}})["config"]["options"];
+      options["ranking_mode"] = "online";
       options["enabled"] = true; options["api_url"] = endpoint; options["model"] = "fixture-fast";
       Control({{"kind","config_save"},{"config_update",{{"options",options},{"key_action","replace"},{"api_key","fixture-only-not-a-real-key"}}}});
       CheckSettings(package,data,desktop_name,report);
@@ -340,6 +342,59 @@ int wmain(int argc, wchar_t** argv) {
     const bool emoji_only = argc == 5 && std::wstring(argv[4]) == L"--emoji-only";
     const bool enhancement_only = argc == 5 && std::wstring(argv[4]) == L"--enhancement-only";
     const bool personal_only = argc == 5 && std::wstring(argv[4]) == L"--personal-only";
+    const bool local_rank_only = argc == 5 && std::wstring(argv[4]) == L"--local-rank-only";
+    const auto set_mode = [&](const char* mode) {
+      auto options = Control({{"kind","config_get"}})["config"]["options"];
+      options["ranking_mode"] = mode;
+      if (std::string(mode)=="local") options["ranking"]["budget_ms"] = 180;
+      Control({{"kind","config_save"},{"config_update",{{"options",options},{"key_action","keep"}}}});
+      auto controller = FindWindowExW(HWND_MESSAGE,nullptr,L"GrayIMEPredictionController",nullptr);
+      Require(controller!=nullptr,"prediction_controller_missing");
+      PostMessageW(controller,WM_APP+4212,0,0);
+      Sleep(150);
+    };
+    if (local_rank_only) {
+      set_mode("local");
+      auto ranked = [&](const std::string& pinyin, const std::wstring& preceding) {
+        input.Clear();
+        Sleep(280);
+        input.before=preceding;
+        input.Type(pinyin);
+        const auto deadline=GetTickCount64()+200;
+        bool applied=false;
+        while (GetTickCount64()<deadline) {
+          input.ProvideContext();
+          if (input.client.RefreshCandidates()) { input.Read(); applied=true; break; }
+          Sleep(3);
+        }
+        Require(applied && !input.context.cinfo.candies.empty(),"local_rank_candidates_missing");
+        std::ifstream file(data/L"prediction-status.json");
+        auto status=Json::parse(file,nullptr,false);
+        Require(status.is_object() && status.value("status","")=="ok" && status.value("ranking_coverage",0.0)==1.0,"local_rank_diagnostic_not_ready");
+        report["checks"].push_back({{"check","full_pool_publish"},{"scored",status.value("candidates_scored",0)},{"publish_ms",status.value("total_latency_ms",0.0)}});
+      };
+      ranked("liushi",L"听到这段讲话以后");
+      Require(input.context.cinfo.candies.size()>1,"not_enough_selectable_candidates");
+      auto visible=input.context.cinfo.candies[1].str;
+      input.Key('2'); Require(input.commit==visible,"local_rank_numeric_mapping");
+      ranked("liushi",L"保护水土");
+      visible=input.context.cinfo.candies[0].str;
+      input.Key(' '); Require(input.commit==visible,"local_rank_space_mapping");
+      ranked("shi",L"今天");
+      Require(input.client.ChangePage(false),"local_rank_next_page");
+      input.Read();
+      Require(input.context.cinfo.candies.size()>1,"local_rank_page_empty");
+      visible=input.context.cinfo.candies[1].str;
+      input.Key('2'); Require(input.commit==visible,"local_rank_page_numeric_mapping");
+      report["checks"].push_back({{"check","space_number_and_paged_submit"}});
+      const auto state=Control({{"kind","local_rank_status"}}).value("rank_status",Json::object());
+      Require(state.at("learning").value("training_samples",0)>0,"confirmed_rank_learning_missing");
+      input.client.EndSession();
+      input.client.ShutdownServer();
+      Require(WaitForSingleObject(server.process.hProcess,5000)==WAIT_OBJECT_0,"server_shutdown_timeout");
+      report["status"]="ok";report["scope"]="local_rank";code=0;
+    } else {
+    set_mode("rime");
     if (personal_only) {
       CheckPersonal(input,package,data,desktop_name,report);code=0;
     } else if (enhancement_only) {
@@ -354,6 +409,7 @@ int wmain(int argc, wchar_t** argv) {
     std::cout << "offline_input OK\n" << std::flush;
 
     auto options = Control({{"kind","config_get"}})["config"]["options"];
+    options["ranking_mode"] = "online";
     options["enabled"] = true; options["api_url"] = endpoint; options["model"] = "fixture-fast";
     Control({{"kind","config_save"},{"config_update",{{"options",options},{"key_action","replace"},{"api_key","fixture-only-not-a-real-key"}}}});
     auto controller = FindWindowExW(HWND_MESSAGE, nullptr, L"GrayIMEPredictionController", nullptr);
@@ -457,6 +513,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     } else {
       auto options = Control({{"kind","config_get"}})["config"]["options"];
+      options["ranking_mode"] = "online";
       options["enabled"] = true; options["api_url"] = endpoint; options["model"] = "fixture-fast";
       Control({{"kind","config_save"},{"config_update",{{"options",options},{"key_action","replace"},{"api_key","fixture-only-not-a-real-key"}}}});
       auto controller = FindWindowExW(HWND_MESSAGE,nullptr,L"GrayIMEPredictionController",nullptr);
@@ -484,6 +541,7 @@ int wmain(int argc, wchar_t** argv) {
     input.client.EndSession(); input.client.ShutdownServer();
     Require(WaitForSingleObject(server.process.hProcess, 5000) == WAIT_OBJECT_0, "server_shutdown_timeout");
     report["status"] = "ok"; code = 0;
+    }
     }
   } catch (const std::exception& error) {
     report["status"] = "failed"; report["error"] = error.what();
