@@ -389,6 +389,14 @@ int wmain(int argc, wchar_t** argv) {
       report["checks"].push_back({{"check","space_number_and_paged_submit"}});
       const auto state=Control({{"kind","local_rank_status"}}).value("rank_status",Json::object());
       Require(state.at("learning").value("training_samples",0)>0,"confirmed_rank_learning_missing");
+      ranked("liushi",L"请先结束这段");
+      visible=input.context.cinfo.candies[1].str;
+      input.client.SelectCandidateOnCurrentPage(1);
+      input.client.ProcessKeyEvent(weasel::KeyEvent(0xff60,0));
+      input.Read();
+      Require(input.commit==visible,"local_rank_mouse_mapping");
+      if (!input.learning_id.empty()) Require(input.client.UpdateLearning(L"commit\t"+input.learning_id+L"\t"+input.commit),"mouse_rank_learning_confirmation");
+      report["checks"].push_back({{"check","mouse_commit_mapping"}});
       input.client.EndSession();
       input.client.ShutdownServer();
       Require(WaitForSingleObject(server.process.hProcess,5000)==WAIT_OBJECT_0,"server_shutdown_timeout");

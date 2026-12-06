@@ -4,6 +4,7 @@
 #include "text_context.h"
 #include <initguid.h>
 #include <inputscope.h>
+#include <iterator>
 #include "json.hpp"
 
 namespace {
@@ -12,7 +13,7 @@ Scope InputPrivacy(ITfContext* context, TfEditCookie cookie, ITfRange* anchor) {
   wchar_t desktop[64]{};
   const auto thread_desktop=GetThreadDesktop(GetCurrentThreadId());
   if (thread_desktop && GetUserObjectInformationW(thread_desktop,UOI_NAME,desktop,sizeof(desktop),nullptr)
-      && _wcsicmp(desktop,L"Default")!=0) return Scope::Protected;
+      && (_wcsicmp(desktop,L"Winlogon")==0 || _wcsicmp(desktop,L"Disconnect")==0 || _wcsicmp(desktop,L"Screen-saver")==0)) return Scope::Protected;
   GUITHREADINFO info{sizeof(info)};
   wchar_t control[64]{};
   bool edit = false;

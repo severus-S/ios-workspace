@@ -107,7 +107,7 @@ func atomicFile(path string, data []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(file.Name(), path)
+	return replaceSnapshot(file.Name(), path)
 }
 
 func (p *personal) save() error {

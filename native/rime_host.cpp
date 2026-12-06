@@ -92,18 +92,19 @@ std::vector<Candidate> RimeHost::Candidates() {
   return result;
 }
 
-void RimeHost::SetLocalPool(int limit) {
+void RimeHost::SetLocalPool(int limit,bool allow_corrections) {
   CheckThread();
   api_->set_property(session_,"gray_local_pool",std::to_string(limit).c_str());
+  api_->set_property(session_,"gray_allow_corrections",allow_corrections ? "1" : "0");
 }
 
 Json RimeHost::RankCandidates() {
   CheckThread();
   RIME_STRUCT(RimeContext, context);
   if (api_->get_context(session_,&context)) api_->free_context(&context);
-  std::vector<char> buffer(320*1024);
-  if (!api_->get_property(session_,"gray_rank_candidates",buffer.data(),buffer.size())) return Json::array();
-  auto rows = Json::parse(buffer.data(),nullptr,false);
+  if (rank_metadata_.empty()) rank_metadata_.resize(320*1024);
+  if (!api_->get_property(session_,"gray_rank_candidates",rank_metadata_.data(),rank_metadata_.size())) return Json::array();
+  auto rows = Json::parse(rank_metadata_.data(),nullptr,false);
   return rows.is_array() ? std::move(rows) : Json::array();
 }
 
@@ -123,6 +124,17 @@ bool RimeHost::ApplyRank(const Json& pool, const Json& order) {
   if (RankCandidates()==pool) return true;
   api_->set_property(session_,"gray_local_order","cleared");
   return false;
+}
+
+std::string RimeHost::RankPrefix(int start) {
+  CheckThread();
+  if (start<=0) return {};
+  RIME_STRUCT(RimeContext, context);
+  if (!api_->get_context(session_,&context)) return {};
+  const auto length=context.composition.sel_start;
+  const std::string preedit=context.composition.preedit ? context.composition.preedit : "";
+  api_->free_context(&context);
+  return length>0 && static_cast<size_t>(length)<=preedit.size() ? preedit.substr(0,length) : std::string{};
 }
 
 Json RimeHost::SelectedRank(int page_index) {
@@ -317,6 +329,11 @@ std::string RimeHost::Space() {
   api_->process_key(session_, ' ', 0);
   Invalidate();
   return ReadCommit();
+}
+
+bool RimeHost::NextPage() {
+  CheckThread();
+  return api_->change_page(session_,false);
 }
 
 void RimeHost::Freeze() { CheckThread(); frozen_ = true; api_->set_property(session_, "gray_preview", ""); }

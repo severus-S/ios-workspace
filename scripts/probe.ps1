@@ -8,6 +8,11 @@ Get-ChildItem -LiteralPath (Join-Path $grayRoot 'native/testdata') -File | Copy-
 Copy-Item -LiteralPath (Join-Path $grayRoot 'rime/gray_predict.lua') -Destination $probeData
 Copy-Item -LiteralPath (Join-Path $grayRoot 'rime/gray_spelling.lua') -Destination $probeData
 Copy-Item -LiteralPath (Join-Path $grayRoot 'rime/gray_learning.lua') -Destination $probeData
+# A synthetic bucket makes the pool sizes and the native tail independently testable.
+$poolFixture = for ($i = 0; $i -lt 150; $i++) {
+    "灰$([char](0x4e00 + $i))`tshi jan`t$([int](5000 - $i))"
+}
+[IO.File]::AppendAllLines((Join-Path $probeData 'gray_probe.dict.yaml'), [string[]]$poolFixture, (New-Object Text.UTF8Encoding($false)))
 $probePipe = 'gray-ime-probe-' + $probeId
 $helperOut = Join-Path $probeLogs 'helper.stdout.txt'
 $helperErr = Join-Path $probeLogs 'helper.stderr.txt'

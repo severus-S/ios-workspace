@@ -37,7 +37,7 @@ void PredictionController::Add(DWORD id, RimeSessionId session) {
   auto& state = sessions_[id];
   state.rime = session; state.engine = std::make_unique<RimeHost>(api_, session);
   ApplySchema(state);
-  state.engine->SetLocalPool(ranking_mode_=="local" ? rank_pool_ : 0);
+  state.engine->SetLocalPool(ranking_mode_=="local" ? rank_pool_ : 0,allow_corrections_);
 }
 void PredictionController::ApplySchema(Session& state) {
   const auto input = api_->get_input(state.rime);
@@ -95,11 +95,11 @@ void PredictionController::BeforeKey(DWORD id, int key, bool release, bool short
     state.key_time = Clock::now();
     state.previous_input = state.engine->GetInput();
     state.previous_caret = api_->get_caret_pos(state.rime);
-    state.selection = nullptr;
+    if (key!=0xff60) state.selection = nullptr; // TSF uses Select to collect an already-completed mouse commit.
     const bool editing = !shortcut && ((key >= 'a' && key <= 'z') || key == '\'' || key == 0xff08);
     if (!editing) {
       if (!shortcut && key == ' ') BeforeSelection(id,-1,true);
-      else if (!shortcut && key >= '1' && key <= '9') BeforeSelection(id,key-'1');
+      else if (!shortcut && key >= '0' && key <= '9') BeforeSelection(id,key=='0' ? 9 : key-'1');
       else Freeze(id);
     }
     // Other keys can also change the composition. AfterKey compares Rime's state.
@@ -255,10 +255,15 @@ void PredictionController::StartLocal(DWORD id, Session& state) {
   const auto generation = state.generation;
   const auto context = state.rank_scope=="ok" ? state.rank_text : TextContext{};
   const auto input = state.engine->GetInput();
+  int span=static_cast<int>(input.size());
+  for (const auto& candidate : state.rank_pool) span=std::min(span,candidate.value("start",0));
+  const auto prefix=state.engine->RankPrefix(span);
+  const auto before=LimitTextContext(context.before+Wide(prefix),context.after,rank_context_);
+  state.context_status = state.rank_scope;
   auto dispatch = dispatch_;
   rank_pipe_.Submit({{"version",1},{"id","local-"+std::to_string(++rank_requests_)},{"kind","local_rank"},
       {"deadline_unix_ms",Deadline(state.rank_deadline)},{"local_rank",{{"composition",input},{"candidates",state.rank_pool},
-      {"before",UTF8(context.before)},{"after",UTF8(context.after)},{"app",state.rank_app},
+      {"before",UTF8(before.before)},{"after",UTF8(before.after)},{"app",state.rank_app},
       {"trusted",state.rank_trusted},{"scope",state.rank_scope}}}}, state.rank_deadline,
     [this,dispatch,id,generation](Json response) {
       dispatch->Post([this,id,generation,response=std::move(response)]() mutable {
@@ -357,6 +362,7 @@ void PredictionController::WriteDiagnostics(Session& state, const Json& response
       report["model_format"] = "ORT";
     }
     report["ranking_mode"] = ranking_mode_;
+    if (ranking_mode_=="local") report["tail_access"] = "rime_pagination";
     report["status"] = response.value("status", "error");
     report["error"] = response.value("error", "");
     report["format_rejections"] = response.value("rejections", Json::array());
@@ -430,7 +436,7 @@ void PredictionController::Reload() {
           for (auto& [id, state] : sessions_) {
             Cancel(state); state.receipt.clear(); state.rank_scope.clear(); state.rank_text = {};
             state.engine->Freeze(); ApplySchema(state);
-            state.engine->SetLocalPool(ranking_mode_=="local" ? rank_pool_ : 0);
+            state.engine->SetLocalPool(ranking_mode_=="local" ? rank_pool_ : 0,allow_corrections_);
           }
         });
       }));

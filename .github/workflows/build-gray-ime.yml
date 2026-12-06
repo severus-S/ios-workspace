@@ -63,6 +63,16 @@ jobs:
           name: Gray-IME-Local-Ranking-Setup-x64
           path: release/Gray-IME-*-Setup-x64.exe
           if-no-files-found: error
+      - name: Upload isolated Windows QA package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Gray-IME-Local-Ranking-Windows-QA
+          path: |
+            release/Gray-IME-*/
+            build/gray-fixture.exe
+            build/gray-frontend-probe.exe
+          retention-days: 3
+          if-no-files-found: error
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

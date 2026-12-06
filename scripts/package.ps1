@@ -18,6 +18,7 @@ $installerPath = Join-Path $packageDirectory 'install.ps1'
 $helperLifecyclePath = Join-Path $packageDirectory 'helper-lifecycle.ps1'
 [IO.File]::WriteAllText($helperLifecyclePath,[IO.File]::ReadAllText($helperLifecyclePath),(New-Object Text.UTF8Encoding($true)))
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/INSTALL.md') -Destination (Join-Path $packageDirectory '安装说明.md') -Force
+Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/LOCAL-AI.md') -Destination (Join-Path $packageDirectory '本地AI.md') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/LEXICONS.md') -Destination (Join-Path $packageDirectory '词库说明.md') -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'docs/THIRD-PARTY.md') -Destination $packageDirectory -Force
 Copy-Item -LiteralPath (Join-Path $packageRoot 'LICENSE') -Destination $packageDirectory -Force

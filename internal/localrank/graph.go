@@ -271,22 +271,34 @@ func (g *Graph) setContext(ctx context.Context, text string, limit int) (bool, e
 	if slices.Equal(history, g.history) {
 		return true, nil
 	}
-	g.Clear()
-	n := len(history)
-	in := stepInput{nodes: history, positions: make([]int64, n), visible: make([]bool, n*n),
+	cachedNodes := 0
+	previous := cache{}
+	if g.context.nodes > 0 && len(g.history) < len(history) && slices.Equal(g.history, history[:len(g.history)]) {
+		previous = g.context
+		cachedNodes = len(g.history)
+	} else {
+		g.context.clear()
+	}
+	g.step.clear()
+	clear(g.index)
+	columns := len(history)
+	n := columns - cachedNodes
+	in := stepInput{nodes: history[cachedNodes:], positions: make([]int64, n), visible: make([]bool, n*columns),
 		candidates: []int64{g.info.BOS}, steps: []int64{0}, lengths: []int64{1}, width: 1}
-	for i := range history {
-		in.positions[i] = int64(i)
-		for j := 0; j <= i; j++ {
-			in.visible[i*n+j] = true
+	for i := range in.nodes {
+		in.positions[i] = int64(cachedNodes + i)
+		for j := 0; j <= cachedNodes+i; j++ {
+			in.visible[i*columns+j] = true
 		}
 	}
-	_, next, err := g.run(ctx, cache{}, in)
+	_, next, err := g.run(ctx, previous, in)
+	g.context.clear()
+	g.history = nil
 	if err != nil {
 		return false, err
 	}
 	g.context, g.history, g.index = next, history, make(map[prefix]int)
-	return false, nil
+	return cachedNodes > 0, nil
 }
 
 type GraphStats struct {

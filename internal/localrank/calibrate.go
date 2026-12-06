@@ -33,6 +33,8 @@ type Trial struct {
 	Inference                             Quantiles `json:"inference"`
 	LoadMS                                float64   `json:"load_ms"`
 	ColdMS                                float64   `json:"cold_ms"`
+	WorkingSet                            uint64    `json:"process_working_set_bytes,omitempty"`
+	CPUPercent                            float64   `json:"process_cpu_percent_of_one_core,omitempty"`
 	CacheRate                             float64   `json:"context_cache_hit_rate"`
 	Coverage                              float64   `json:"coverage"`
 	Top1, Top3, Top5, MRR, Recall         float64
@@ -250,6 +252,8 @@ func measure(ctx context.Context, g *Graph, setup Setup, size, repeats int) Tria
 	}
 	var wall, inference []float64
 	hits, scored := 0, 0
+	begin := time.Now()
+	_, cpuStart := resourceSnapshot()
 	for i := range repeats {
 		index := i / 2 % len(calibrationCases)
 		data := calibrationCases[index]
@@ -311,5 +315,7 @@ func measure(ctx context.Context, g *Graph, setup Setup, size, repeats int) Tria
 	trial.RimeTop1, trial.RimeTop3, trial.RimeTop5, trial.RimeMRR = trial.RimeTop1/n, trial.RimeTop3/n, trial.RimeTop5/n, trial.RimeMRR/n
 	trial.Quantiles, trial.Inference = quantiles(wall), quantiles(inference)
 	trial.CacheRate, trial.Coverage = float64(hits)/float64(repeats), float64(scored)/float64(size*repeats)
+	memory, cpu := resourceSnapshot()
+	trial.WorkingSet, trial.CPUPercent = memory, 100*float64(cpu-cpuStart)/float64(time.Since(begin))
 	return trial
 }

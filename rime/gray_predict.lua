@@ -62,6 +62,7 @@ function M.filter.fini(env)
 end
 
 local function ordinary(candidate)
+  if learning.is_fixed(candidate.text) then return false end
   local original = candidate:get_genuine()
   local kind = original and original.type or candidate.type
   if kind ~= "phrase" and kind ~= "sentence" and kind ~= "user_phrase" and kind ~= "completion"
@@ -95,7 +96,8 @@ local function local_rank(translation, env, context, limit)
       if not seen[key] then
         seen[key] = true
         native[#native+1] = c
-        if #rows < limit and ordinary(c) and c._end > c.start and c._end <= #context.input then
+        local allowed = c.type ~= "correction" or context:get_property("gray_allow_corrections") ~= "0"
+        if #rows < limit and allowed and ordinary(c) and c._end > c.start and c._end <= #context.input then
           local id = #rows
           rank_ids[#native] = id
           rows[#rows+1] = string.format('{"id":%d,"text":%s,"start":%d,"end":%d,"type":%s}',

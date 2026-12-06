@@ -150,6 +150,44 @@ int wmain(int argc,wchar_t** argv){
   Require(host.Select(1)==before[1]["text"].get<std::string>(),"cloud_first_second_candidate_wrong");
   Report("cloud_first_identity_space_second_fallback_and_freeze");
 
+  host.SetLocalPool(64);
+  host.SetInput("liushi");
+  const auto pool=host.RankCandidates();
+  Require(pool.size()>=2 && pool.size()<=64,"local_rank_pool_not_generated");
+  Json order=Json::array();
+  for (size_t i=pool.size();i>0;--i) order.push_back(i-1);
+  Require(host.ApplyRank(pool,order),"local_rank_pool_order_rejected");
+  Require(host.Candidates()[0].text==pool.back().at("text"),"local_rank_first_not_reordered");
+  Require(host.Space()==pool.back().at("text"),"local_rank_space_object_mismatch");
+  host.SetInput("liushi'jiekou");
+  const auto partial=host.RankCandidates();
+  int pick=-1;
+  for (const auto& row : partial) if (row.at("text")=="流式" && row.at("end").get<int>()<static_cast<int>(host.GetInput().size())) pick=row.at("id");
+  Require(pick>=0,"local_rank_partial_candidate_not_generated");
+  order=Json::array({pick});
+  for (const auto& row : partial) if (row.at("id")!=pick) order.push_back(row.at("id"));
+  Require(host.ApplyRank(partial,order) && host.Candidates()[0].text=="流式","local_rank_partial_not_reordered");
+  Require(host.Select(0).empty() && host.Space()=="流式接口","local_rank_partial_range_mapping");
+  host.SetLocalPool(0);
+  Report("local_rank_native_identity_and_partial_range",{{"pool",pool.size()}});
+
+  for (int limit : {32,64,128}) {
+    host.SetLocalPool(limit);
+    host.SetInput("shijan");
+    const auto many=host.RankCandidates();
+    Require(many.size()==static_cast<size_t>(limit),"local_rank_pool_size_not_honored: "+std::to_string(many.size()));
+    order=Json::array();
+    for (int i=limit-1;i>=0;--i) order.push_back(i);
+    Require(host.ApplyRank(many,order),"local_rank_large_pool_not_applied");
+    size_t visible=0;
+    do { visible+=host.Candidates().size(); } while (visible<136 && host.NextPage());
+    Require(visible>=136,"unscored_tail_not_reachable");
+    const auto tail=host.Candidates()[0];
+    Require(tail.native_index==-1 && host.Select(0)==tail.text,"unscored_tail_commit_mismatch");
+  }
+  host.SetLocalPool(0);
+  Report("local_rank_32_64_128_and_tail_access");
+
   const auto exported=data/"learning-export.txt";
   Require(host.FinishAndExportLearning(exported)>0,"learning_export_empty");
   std::ifstream file(exported,std::ios::binary);const std::string learned((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());

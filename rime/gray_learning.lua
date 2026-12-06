@@ -102,6 +102,7 @@ function M.apply(action, token, text)
 end
 
 function M.count(text) ensure(); return counts[text] or 0 end
+function M.is_fixed(text) ensure(); return fixed[text] == true end
 
 local function quote(value)
   return '"' .. value:gsub('[%z\1-\31\\"]', function(char)

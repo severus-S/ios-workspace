@@ -35,6 +35,7 @@ class RimeHost {
   bool Expire();
   std::string Select(size_t index);
   std::string Space();
+  bool NextPage();
   void Freeze();
   void ChangeFocus();
   int FinishAndExportLearning(const std::filesystem::path& file);
@@ -42,8 +43,9 @@ class RimeHost {
   std::string GetInput() const;
   std::string Preview() const;
   Json Diagnostics() const;
-  void SetLocalPool(int limit);
+  void SetLocalPool(int limit, bool allow_corrections = true);
   Json RankCandidates();
+  std::string RankPrefix(int start);
   bool ApplyRank(const Json& pool, const Json& order);
   Json SelectedRank(int page_index);
  private:
@@ -65,5 +67,6 @@ class RimeHost {
   bool cloud_first_ = false;
   Json active_, candidates_;
   Json accepted_suggestions_ = Json::array();
+  std::vector<char> rank_metadata_;
 };
 }

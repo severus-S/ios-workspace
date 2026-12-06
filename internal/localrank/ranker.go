@@ -63,6 +63,8 @@ type Metrics struct {
 	Switches     uint64         `json:"backend_switch_count"`
 	SwitchReason string         `json:"last_backend_switch_reason,omitempty"`
 	Unavailable  string         `json:"requested_backend_unavailable,omitempty"`
+	WorkingSet   uint64         `json:"process_working_set_bytes,omitempty"`
+	CPUPercent   float64        `json:"process_cpu_percent_of_one_core,omitempty"`
 	Training     TrainingStatus `json:"learning"`
 }
 
@@ -255,15 +257,21 @@ func (r *Ranker) run(ctx context.Context) {
 				true, graph.Name, graph.Revision, graph.Provider, current.Threads, graph.Size
 		}
 		report.Unavailable = reason
-		r.metrics.Store(&report)
+		snapshot := report
+		r.metrics.Store(&snapshot)
 	}
 	load(false)
-	if r.results.Load() == nil {
+	initialMode, _ := r.options()
+	needsCalibration := r.results.Load() == nil
+	if needsCalibration && initialMode == "local" {
+		needsCalibration = false
 		r.Recalibrate()
 	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	lastSwitch := time.Now()
+	resourceTime := lastSwitch
+	_, resourceCPU := resourceSnapshot()
 	latencyViolations := 0
 	for {
 		select {
@@ -271,12 +279,24 @@ func (r *Ranker) run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			load(false)
+			if mode, _ := r.options(); needsCalibration && mode == "local" {
+				needsCalibration = false
+				r.Recalibrate()
+			}
+			now := time.Now()
+			memory, cpu := resourceSnapshot()
+			report.WorkingSet = memory
+			report.CPUPercent = 100 * float64(cpu-resourceCPU) / float64(now.Sub(resourceTime))
+			resourceTime, resourceCPU = now, cpu
+			snapshot := report
+			r.metrics.Store(&snapshot)
 		case <-r.calibrate:
 			if !r.calibrating.CompareAndSwap(false, true) {
 				continue
 			}
 			go func() {
 				defer r.calibrating.Store(false)
+				defer backgroundThread()()
 				report := Calibrate(ctx, r.root, 32)
 				if report.Best.Model == "" {
 					return
@@ -369,6 +389,10 @@ func (r *Ranker) run(ctx context.Context) {
 func (r *Ranker) rank(graph *Graph, job *inferenceJob, opts config.LocalRanking, report *Metrics) Result {
 	input := job.input
 	words := make([]string, len(input.Candidates))
+	compositionStart := len(input.Composition)
+	for _, candidate := range input.Candidates {
+		compositionStart = min(compositionStart, candidate.Start)
+	}
 	for i, candidate := range input.Candidates {
 		words[i] = candidate.Text
 	}
@@ -413,7 +437,7 @@ func (r *Ranker) rank(graph *Graph, job *inferenceJob, opts config.LocalRanking,
 		if canLearn && safe {
 			ticket.rows[candidate.ID] = features
 		}
-		coverage := float64(candidate.End-candidate.Start) / float64(len(input.Composition))
+		coverage := float64(candidate.End-candidate.Start) / float64(len(input.Composition)-compositionStart)
 		match := 0.0
 		switch candidate.Type {
 		case "completion":
@@ -499,6 +523,7 @@ func (r *Ranker) publishWeights() {
 }
 
 func (r *Ranker) train(ctx context.Context) {
+	defer backgroundThread()()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	status := TrainingStatus{}
