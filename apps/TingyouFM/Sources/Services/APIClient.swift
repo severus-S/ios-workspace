@@ -84,9 +84,15 @@ actor APIClient {
         throw Failure.server("二维码已过期，请重新获取。")
     }
 
-    private func json(_ url: URL, using session: URLSession, referer: URL? = nil) async throws -> Object {
+    private func json(_ url: URL, using session: URLSession, referer: URL? = nil, playback: Bool = false) async throws -> Object {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         req.setValue(referer?.absoluteString, forHTTPHeaderField: "Referer")
+        if playback {
+            req.setValue("ting_6.7.9(GM1900,Android29)", forHTTPHeaderField: "User-Agent")
+            req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+            guard let signature = XimalayaPlaybackCodec.sign() else { throw Failure.unavailable }
+            req.setValue(signature, forHTTPHeaderField: "xm-sign")
+        }
         let (bytes, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
         guard (200..<300).contains(http.statusCode) else { throw Failure.server("喜马拉雅请求失败（HTTP \(http.statusCode)）。") }
@@ -279,16 +285,22 @@ actor APIClient {
             .init(name: "device", value: "www2"), .init(name: "trackQualityLevel", value: "2"),
             .init(name: "trackId", value: String(trackID))
         ])
-        let result = try await json(endpoint, using: session, referer: origin.appending(path: "sound/\(trackID)"))
+        let result = try await json(endpoint, using: session, referer: origin.appending(path: "sound/\(trackID)"), playback: true)
         switch result["ret"] as? Int {
         case 0:
             guard let info = result["trackInfo"] as? Object else { throw Failure.invalidResponse }
             guard info["isAuthorized"] as? Bool == true else { throw Failure.server("当前账号未获本集播放权限。") }
             let formats = info["playUrlList"] as? [Object] ?? []
-            for format in formats {
-                if let value = format["url"] as? String, let url = secureAudioURL(value) { return url }
+            let ordered = ["M4A_128", "MP3_64", "MP3_32"].compactMap { quality in
+                formats.first { $0["type"] as? String == quality }
+            } + formats
+            for format in ordered {
+                if let value = format["url"] as? String,
+                   let decoded = XimalayaPlaybackCodec.decode(value),
+                   let url = secureAudioURL(decoded) { return url }
             }
-            if !formats.isEmpty { throw Failure.server("账号已获授权，但平台返回的音源格式不能直接交给原生播放器。") }
+            if !formats.isEmpty { throw Failure.server("账号已获授权，但未找到有效音频地址。") }
+        case 1001: throw Failure.server("喜马拉雅播放接口繁忙（1001），请稍后重试。")
         case 50: throw Failure.loginRequired
         case -3: throw Failure.unavailable
         default:
