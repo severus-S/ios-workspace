@@ -40,10 +40,7 @@ struct TingyouApp: App {
         images.httpShouldSetCookies = false
         let imageSession = URLSession(configuration: images)
         self.imageSession = imageSession
-        let network = URLSessionConfiguration.ephemeral
-        network.httpShouldSetCookies = false
-        network.urlCache = nil
-        let api = APIClient(session: URLSession(configuration: network))
+        let api = APIClient()
         let library = LibraryStore()
         self.api = api
         _library = State(initialValue: library)
@@ -82,7 +79,7 @@ struct TingyouApp: App {
 }
 
 struct RootView: View {
-    private enum Destination: Hashable { case discover, library, search }
+    private enum Destination: Hashable { case discover, library, account, search }
 
     let api: APIClient
     @Environment(AudioPlayerManager.self) private var player
@@ -99,6 +96,9 @@ struct RootView: View {
             }
             Tab("资料库", systemImage: "books.vertical", value: .library) {
                 NavigationStack { LibraryView(api: api) }
+            }
+            Tab("账号", systemImage: "person.crop.circle", value: .account) {
+                NavigationStack { XimalayaAccountView(api: api) }
             }
             Tab(value: .search, role: .search) {
                 NavigationStack { SearchView(api: api) }

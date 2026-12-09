@@ -1,12 +1,16 @@
 # 播客
 
-原生 SwiftUI 听书客户端，工程与 target 均为 `TingyouFM`。版本 1.1.1 (3)，Bundle ID 为 `com.personal.tingyoufm`，仅面向 iOS 27.0 及以上的 iPhone。
+原生 SwiftUI 听书客户端，工程与 target 均为 `TingyouFM`。版本 1.2.0 (4)，Bundle ID 为 `com.personal.tingyoufm`，仅面向 iOS 27.0 及以上的 iPhone。
 
 - `Sources/App/` 管理标签页、外观和播放器入口。
-- `Sources/Models/` 对应听友接口的目录数据。专辑简介分别来自榜单的 `intro`、搜索的 `description` 和详情的 `synopsis`。
-- `Sources/Services/` 管理网络、章节缓存、后台音频和本机资料库。每次切集用字符串 `album_id` 和章节 `index` 请求播放地址。地址只留在播放会话中，失败时最多自动换一次地址。
+- `Sources/Models/` 将喜马拉雅网页数据映射为原生专辑和章节。
+- `Sources/Services/` 管理网络、章节缓存、后台音频和本机资料库。每次切集按喜马拉雅声音 ID 请求播放地址。地址只留在播放会话中，失败时最多自动换一次地址。
 - `Sources/Views/` 包含发现、分类、搜索、资料库、专辑详情和播放界面。
 - `Resources/` 包含紫调 AppIcon 和深色启动背景。首次启动由 SwiftUI 默认深色，Info.plist 的 `Automatic` 保留「跟随系统」所需的外观变化通知。
+
+## 喜马拉雅账号
+
+在「账号」中打开网页登录，成功后点「完成登录」。App 向网站验证会话后将凭据保存到本机钥匙串。搜索、分类、章节和播放均在原生界面完成。旧资料文件保留，新音源单独记录收藏与进度。
 
 ## 构建
 

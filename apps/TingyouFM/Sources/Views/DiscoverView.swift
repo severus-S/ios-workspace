@@ -4,7 +4,7 @@ struct DiscoverView: View {
     let api: APIClient
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var section = RankSection.recommend
+    @State private var section = RankSection.books
     @State private var feed = CatalogFeed()
 
     var body: some View {
@@ -29,7 +29,7 @@ struct DiscoverView: View {
                     featuredAlbum(first)
                 }
                 .listRowSeparator(.hidden)
-                Section("推荐榜单") {
+                Section("更多专辑") {
                     CatalogRows(api: api, albums: Array(feed.albums.dropFirst()))
                 }
             } else {
@@ -72,7 +72,7 @@ struct DiscoverView: View {
         .refreshable { await reload(section) }
     }
 
-    private var featured: Album? { section == .recommend ? feed.albums.first : nil }
+    private var featured: Album? { section == .books ? feed.albums.first : nil }
 
     private func rankButton(_ option: RankSection) -> some View {
         let selected = section == option
@@ -218,10 +218,7 @@ struct CategoryView: View {
             Picker("排序", selection: Binding(get: { query.sort }, set: { newValue in update { $0.sort = newValue } })) {
                 ForEach(filters.sorts) { option in Text(option.name).tag(option.key) }
             }
-            Picker("状态", selection: Binding(get: { query.status }, set: { newValue in update { $0.status = newValue } })) {
-                Text("全部状态").tag(nil as Int?)
-                ForEach(filters.statuses) { option in Text(option.name).tag(Optional(option.key)) }
-            }
+
         }
     }
 

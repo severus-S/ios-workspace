@@ -7,7 +7,7 @@ enum Preference {
     static let rewind = "rewindSeconds"
     static let forward = "forwardSeconds"
     static let descending = "chaptersDescending"
-    static let lastAlbum = "lastAlbumId"
+    static let lastAlbum = "ximalaya.lastAlbumId"
     static let bluetoothAutoplay = "bluetoothAutoplay"
     static let intro = "introSkipSeconds"
     static let outro = "outroSkipSeconds"
@@ -40,7 +40,7 @@ final class LibraryStore {
 
     init() {
         file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appending(path: "library.json")
+            .appending(path: "ximalaya-library.json")
         guard let file else { return }
         do {
             snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: file))

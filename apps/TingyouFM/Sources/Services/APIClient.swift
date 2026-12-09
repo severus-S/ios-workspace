@@ -1,183 +1,217 @@
 import Foundation
+import Security
 
 actor APIClient {
-    private struct RankResponse: Decodable {
-        let items: [Album]
-        let page: Int
-        let hasMore: Bool
-    }
-
-    private struct CategoryResponse: Decodable {
-        let data: [Album]
-        let page: Int
-        let pages: Int
-    }
-
-    private struct SearchResponse: Decodable {
-        let results: [Album]
-        let hasMore: Bool
-        let total: Int?
-    }
-
-    private struct ChaptersResponse: Decodable {
-        let available: Bool?
-        let chapters: [Chapter]
-    }
-
-    private struct PlayResponse: Decodable {
-        let playUrl: String
-    }
-
-    private struct SearchBody: Encodable {
-        let keyword: String
-        let page: Int
-    }
-
-    private struct PlayBody: Encodable {
-        let albumId: String
-        let chapterIdx: Int
-    }
-
     enum Failure: LocalizedError {
-        case invalidResponse, unavailable, invalidPlaybackURL
-        case server(Int)
-
+        case invalidResponse, unavailable, loginRequired, storage, server(String)
         var errorDescription: String? {
             switch self {
-            case .invalidResponse: "服务返回的数据暂时无法读取。"
-            case .unavailable: "这张专辑暂时无法收听。"
-            case .invalidPlaybackURL: "暂时无法获取有效的播放地址。"
-            case .server(404): "这项内容暂时无法访问。"
-            case .server(429): "请求过于频繁，请稍后重试。"
-            case .server: "听友服务暂时不可用，请稍后重试。"
+            case .invalidResponse: "喜马拉雅返回了无法读取的数据。"
+            case .unavailable: "喜马拉雅未提供可播放的音频。"
+            case .loginRequired: "请在「账号」中登录喜马拉雅；如果已登录，请更新登录状态。"
+            case .storage: "无法安全保存登录状态，请重试。"
+            case .server(let message): message
             }
         }
     }
 
-    private let baseURL: URL
-    private let session: URLSession
-    private let decoder = JSONDecoder()
-    private let encoder = JSONEncoder()
+    private let origin = URL(string: "https://www.ximalaya.com")!
+    private var session: URLSession
     private var chapterCache: [Int64: [Chapter]] = [:]
-    private var chapterCacheOrder: [Int64] = []
-    private var pendingChapters: [Int64: Task<[Chapter], Error>] = [:]
-    private var cacheGeneration = UUID()
+    private var generation = UUID()
 
-    init(baseURL: URL = URL(string: "https://tingyou.fm/listening-api")!, session: URLSession = .shared) {
-        self.baseURL = baseURL
-        self.session = session
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        encoder.keyEncodingStrategy = .convertToSnakeCase
+    init() {
+        session = Self.makeSession(cookies: WebLoginKeychain.read())
     }
 
-    func rank(_ section: RankSection, page: Int) async throws -> CatalogPage {
-        let result: RankResponse = try await get("rank", [
-            .init(name: "section", value: section.rawValue),
-            .init(name: "page", value: String(page))
-        ])
-        return CatalogPage(albums: result.items, hasMore: result.hasMore)
+    private static func makeSession(cookies: [HTTPCookie]) -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        for cookie in cookies { config.httpCookieStorage?.setCookie(cookie) }
+        return URLSession(configuration: config)
     }
 
-    func filters() async throws -> Filters {
-        try await get("filters")
-    }
+    var hasSavedLogin: Bool { !WebLoginKeychain.read().isEmpty }
 
-    func category(_ query: CategoryQuery, page: Int) async throws -> CatalogPage {
-        var parameters: [URLQueryItem] = [
-            .init(name: "sort", value: query.sort),
-            .init(name: "page", value: String(page))
-        ]
-        if let type = query.type {
-            parameters.append(.init(name: "type", value: String(type)))
-        } else if let category = query.category {
-            parameters.append(.init(name: "category", value: String(category)))
+    func useLogin(_ cookies: [HTTPCookie]) async throws {
+        let scoped = cookies.filter {
+            let domain = $0.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            return domain == "ximalaya.com" || domain.hasSuffix(".ximalaya.com")
         }
-        if let status = query.status {
-            parameters.append(.init(name: "status", value: String(status)))
+        guard !scoped.isEmpty else { throw Failure.loginRequired }
+        let candidate = Self.makeSession(cookies: scoped)
+        do {
+            _ = try await request("my/getCurrentUserInfo", using: candidate)
+            try WebLoginKeychain.write(candidate.configuration.httpCookieStorage?.cookies ?? scoped)
+        } catch {
+            candidate.invalidateAndCancel()
+            throw error
         }
-        let result: CategoryResponse = try await get("category", parameters)
-        return CatalogPage(albums: result.data, hasMore: result.page < result.pages)
-    }
-
-    func search(_ keyword: String, page: Int) async throws -> CatalogPage {
-        let result: SearchResponse = try await post("search", SearchBody(keyword: keyword, page: page))
-        return CatalogPage(albums: result.results, hasMore: result.hasMore)
-    }
-
-    func album(_ id: Int64) async throws -> Album {
-        try await get("album/\(id)")
-    }
-
-    func chapters(_ id: Int64) async throws -> [Chapter] {
-        if let cached = chapterCache[id] {
-            touchChapterCache(id)
-            return cached
-        }
-        if let pending = pendingChapters[id] { return try await pending.value }
-        let generation = cacheGeneration
-        let task = Task<[Chapter], Error> {
-            let response: ChaptersResponse = try await get("chapters/\(id)")
-            guard response.available != false else { throw Failure.unavailable }
-            var seen = Set<Int>()
-            return response.chapters.sorted { $0.index < $1.index }.filter { seen.insert($0.index).inserted }
-        }
-        pendingChapters[id] = task
-        defer {
-            if generation == cacheGeneration { pendingChapters[id] = nil }
-        }
-        let chapters = try await task.value
-        if generation == cacheGeneration, !chapters.isEmpty {
-            chapterCache[id] = chapters
-            touchChapterCache(id)
-            if chapterCacheOrder.count > 24 {
-                chapterCache.removeValue(forKey: chapterCacheOrder.removeFirst())
-            }
-        }
-        return chapters
+        session.invalidateAndCancel()
+        session = candidate
+        clearChapterCache()
     }
 
     func clearChapterCache() {
-        cacheGeneration = UUID()
-        pendingChapters.removeAll()
+        generation = UUID()
         chapterCache.removeAll()
-        chapterCacheOrder.removeAll()
     }
 
-    func playURL(albumID: Int64, chapterIndex: Int) async throws -> URL {
-        let response: PlayResponse = try await post(
-            "play", PlayBody(albumId: String(albumID), chapterIdx: chapterIndex)
-        )
-        guard let url = URL(string: response.playUrl, encodingInvalidCharacters: false),
-              url.scheme == "https", url.host != nil, url.absoluteString == response.playUrl else {
-            throw Failure.invalidPlaybackURL
-        }
-        return url
+    func logout() throws {
+        try WebLoginKeychain.clear()
+        session.invalidateAndCancel()
+        session = Self.makeSession(cookies: [])
+        clearChapterCache()
     }
 
-    private func touchChapterCache(_ id: Int64) {
-        chapterCacheOrder.removeAll { $0 == id }
-        chapterCacheOrder.append(id)
-    }
+    private typealias Object = [String: Any]
 
-    private func get<Response: Decodable>(_ path: String, _ query: [URLQueryItem] = []) async throws -> Response {
-        let endpoint = baseURL.appending(path: path)
-        let url = query.isEmpty ? endpoint : endpoint.appending(queryItems: query)
-        return try await send(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
-    }
-
-    private func post<Response: Decodable>(_ path: String, _ body: some Encodable) async throws -> Response {
-        var request = URLRequest(url: baseURL.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try encoder.encode(body)
-        return try await send(request)
-    }
-
-    private func send<Response: Decodable>(_ request: URLRequest) async throws -> Response {
-        let (data, response) = try await session.data(for: request)
+    private func request(_ path: String, _ parameters: [String: String] = [:], using candidate: URLSession? = nil) async throws -> Object {
+        let url = origin.appending(path: "revision/" + path)
+            .appending(queryItems: parameters.map { URLQueryItem(name: $0.key, value: $0.value) })
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.setValue(origin.absoluteString + "/", forHTTPHeaderField: "Referer")
+        let (bytes, response) = try await (candidate ?? session).data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
-        guard 200..<300 ~= http.statusCode else { throw Failure.server(http.statusCode) }
-        do { return try decoder.decode(Response.self, from: data) }
-        catch { throw Failure.invalidResponse }
+        if http.statusCode == 401 { throw Failure.loginRequired }
+        guard (200..<300).contains(http.statusCode) else { throw Failure.server("喜马拉雅请求失败（HTTP \(http.statusCode)）。") }
+        guard let result = try JSONSerialization.jsonObject(with: bytes) as? Object else { throw Failure.invalidResponse }
+        if result["ret"] as? Int == 401 || result["isNeedLogin"] as? Bool == true { throw Failure.loginRequired }
+        if result["ret"] as? Int == 407 {
+            throw Failure.server("网站要求额外的会话验证。请在「账号」中更新网页登录后重试。")
+        }
+        guard result["ret"] as? Int == 200 else {
+            throw Failure.server(result["msg"] as? String ?? "喜马拉雅未接受请求。")
+        }
+        guard let data = result["data"] as? Object else { throw Failure.invalidResponse }
+        return data
+    }
+
+    private func albumRow(_ item: Object, id: Int64? = nil) throws -> Album {
+        guard let albumID = id ?? (item["albumId"] as? NSNumber)?.int64Value ?? (item["id"] as? NSNumber)?.int64Value,
+              let title = (item["title"] ?? item["albumTitle"]) as? String else { throw Failure.invalidResponse }
+        var cover = (item["cover_path"] ?? item["coverPath"] ?? item["cover"]) as? String
+        if let path = cover, path.hasPrefix("//") { cover = "https:" + path }
+        return Album(id: albumID, title: title, author: nil, teller: (item["nickname"] ?? item["anchorName"]) as? String,
+                     coverUrl: cover, count: (item["tracks"] ?? item["trackCount"]) as? Int,
+                     status: nil, updatedAt: nil, available: nil, cat: (item["category_title"] ?? item["categoryTitle"]) as? String,
+                     catId: nil, type: nil, typeId: nil, intro: (item["intro"] ?? item["shortIntro"]) as? String,
+                     synopsis: nil, description: nil, playCount: ((item["play"] ?? item["playCount"]) as? NSNumber)?.int64Value,
+                     recommendAt: nil, creatorType: nil, creatorId: nil, auditStatus: nil, shelfStatus: nil,
+                     pendingChapterCount: nil, uploader: nil, uploaderId: nil, uploaderAvatar: nil, uploaderAnonymous: nil,
+                     anonymous: nil, detail: nil)
+    }
+
+    func search(_ keyword: String, page: Int) async throws -> CatalogPage {
+        let data = try await request("search", ["core": "album", "kw": keyword, "page": String(page), "rows": "30"])
+        guard let result = data["result"] as? Object, let response = result["response"] as? Object,
+              let rows = response["docs"] as? [Object], let pages = response["totalPage"] as? Int else { throw Failure.invalidResponse }
+        return try CatalogPage(albums: rows.map { try albumRow($0) }, hasMore: page < pages)
+    }
+
+    func album(_ id: Int64) async throws -> Album {
+        let data = try await request("album/v1/simple", ["albumId": String(id)])
+        guard let row = data["albumPageMainInfo"] as? Object else { throw Failure.invalidResponse }
+        return try albumRow(row, id: id)
+    }
+
+    private let sections = ["youshengshu", "xiangsheng", "yinyue"]
+    func filters() async throws -> Filters {
+        Filters(categories: ["有声书", "相声评书", "音乐"].enumerated().map { .init(id: $0.offset, name: $0.element, types: nil) },
+                sorts: [.init(key: "0", name: "综合")], statuses: [])
+    }
+
+    func category(_ query: CategoryQuery, page: Int) async throws -> CatalogPage {
+        let index = query.category ?? 0
+        guard sections.indices.contains(index) else { throw Failure.invalidResponse }
+        return try await browse(sections[index], page: page)
+    }
+
+    func rank(_ section: RankSection, page: Int) async throws -> CatalogPage {
+        try await browse(section.rawValue, page: page)
+    }
+
+    private func browse(_ category: String, page: Int) async throws -> CatalogPage {
+        let data = try await request("category/queryCategoryPageAlbums", ["category": category, "sort": "0", "page": String(page), "perPage": "50"])
+        guard let rows = data["albums"] as? [Object], let total = data["total"] as? Int,
+              let size = data["pageSize"] as? Int else { throw Failure.invalidResponse }
+        return try CatalogPage(albums: rows.map { try albumRow($0) }, hasMore: !rows.isEmpty && page * size < total)
+    }
+
+    func chapters(_ id: Int64) async throws -> [Chapter] {
+        if let cached = chapterCache[id] { return cached }
+        let current = generation
+        var chapters: [Chapter] = []
+        var ids = Set<Int64>()
+        var page = 1
+        while true {
+            try Task.checkCancellation()
+            let data = try await request("album/v1/getTracksList", ["albumId": String(id), "pageNum": String(page), "pageSize": "30", "sort": "0"])
+            guard generation == current else { throw CancellationError() }
+            guard let rows = data["tracks"] as? [Object], let total = data["trackTotalCount"] as? Int,
+                  let size = data["pageSize"] as? Int, size > 0 else { throw Failure.invalidResponse }
+            for row in rows {
+                guard let track = (row["trackId"] as? NSNumber)?.int64Value, let title = row["title"] as? String,
+                      ids.insert(track).inserted else { throw Failure.invalidResponse }
+                chapters.append(Chapter(id: track, index: chapters.count + 1, title: title, duration: row["duration"] as? Int, creatorType: nil, creatorId: nil))
+            }
+            if page * size >= total { break }
+            guard !rows.isEmpty else { throw Failure.invalidResponse }
+            page += 1
+        }
+        if chapterCache.count >= 24, let key = chapterCache.keys.first { chapterCache.removeValue(forKey: key) }
+        chapterCache[id] = chapters
+        return chapters
+    }
+
+    func playURL(trackID: Int64) async throws -> URL {
+        let data = try await request("play/tracks", ["trackIds": String(trackID)])
+        guard let rows = data["tracksForAudioPlay"] as? [Object],
+              let row = rows.first(where: { ($0["trackId"] as? NSNumber)?.int64Value == trackID }),
+              row["canPlay"] as? Bool == true, let src = row["src"] as? String,
+              var url = URLComponents(string: src), ["https", "http"].contains(url.scheme ?? ""),
+              url.host != nil, url.user == nil, url.password == nil else { throw Failure.unavailable }
+        url.scheme = "https"
+        guard let result = url.url else { throw Failure.unavailable }
+        return result
+    }
+}
+
+private enum WebLoginKeychain {
+    static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                       kSecAttrService as String: "TingyouFM.Ximalaya",
+                                       kSecAttrAccount as String: "web-session"]
+    static func read() -> [HTTPCookie] {
+        var lookup = query
+        lookup[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &value) == errSecSuccess,
+              let data = value as? Data,
+              let rows = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]] else { return [] }
+        return rows.compactMap { row in
+            HTTPCookie(properties: Dictionary(uniqueKeysWithValues: row.map { (HTTPCookiePropertyKey(rawValue: $0.key), $0.value) }))
+        }.filter { ($0.expiresDate ?? .distantFuture) > Date() }
+    }
+
+    static func write(_ cookies: [HTTPCookie]) throws {
+        let rows = cookies.compactMap { cookie in
+            cookie.properties.map { properties in
+                Dictionary(uniqueKeysWithValues: properties.map { key, value -> (String, Any) in
+                    if let url = value as? URL { return (key.rawValue, url.absoluteString) }
+                    return (key.rawValue, value)
+                })
+            }
+        }
+        let bytes = try PropertyListSerialization.data(fromPropertyList: rows, format: .binary, options: 0)
+        let attrs: [String: Any] = [kSecValueData as String: bytes, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            guard SecItemAdd(query.merging(attrs) { _, new in new } as CFDictionary, nil) == errSecSuccess else { throw APIClient.Failure.storage }
+        } else if status != errSecSuccess { throw APIClient.Failure.storage }
+    }
+
+    static func clear() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw APIClient.Failure.storage }
     }
 }

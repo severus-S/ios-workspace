@@ -373,7 +373,7 @@ final class AudioPlayerManager {
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let url = try await api.playURL(albumID: selection.album.id, chapterIndex: selection.chapter.index)
+                let url = try await api.playURL(trackID: selection.chapter.id)
                 guard requestID == request, !Task.isCancelled else { return }
                 loadTask = nil
                 guard url.absoluteString != previous?.absoluteString else {

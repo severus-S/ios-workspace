@@ -63,16 +63,14 @@ struct Chapter: Decodable, Identifiable, Sendable {
 }
 
 enum RankSection: String, CaseIterable, Identifiable, Sendable {
-    case recommend, latest, hot, serial, storytelling
+    case books = "youshengshu", storytelling = "xiangsheng", music = "yinyue"
 
     var id: Self { self }
     var title: String {
         switch self {
-        case .recommend: "推荐"
-        case .latest: "最新"
-        case .hot: "热门"
-        case .serial: "连载"
-        case .storytelling: "评书"
+        case .books: "有声书"
+        case .storytelling: "相声评书"
+        case .music: "音乐"
         }
     }
 }

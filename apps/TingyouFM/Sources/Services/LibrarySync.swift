@@ -147,7 +147,7 @@ final class LibrarySync {
 
     nonisolated private static func exchange(in folder: URL, local: LibraryCloudSnapshot) throws -> LibraryCloudSnapshot {
         try Task.checkCancellation()
-        let file = folder.appending(path: "TingyouFM-Library.json", directoryHint: .notDirectory)
+        let file = folder.appending(path: "TingyouFM-Ximalaya-Library.json", directoryHint: .notDirectory)
         var coordinationError: NSError?
         var result: Result<LibraryCloudSnapshot, Error>?
         NSFileCoordinator().coordinate(writingItemAt: file, options: .forMerging, error: &coordinationError) { url in
