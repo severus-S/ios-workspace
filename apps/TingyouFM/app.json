@@ -2,8 +2,8 @@
   "name": "TingyouFM",
   "displayName": "播客",
   "bundleId": "com.personal.tingyoufm",
-  "version": "1.2.0",
-  "buildNumber": 4,
+  "version": "1.2.1",
+  "buildNumber": 5,
   "deploymentTarget": "27.0",
   "testPackage": true
 }

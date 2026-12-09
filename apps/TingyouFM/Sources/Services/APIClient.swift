@@ -3,12 +3,13 @@ import Security
 
 actor APIClient {
     enum Failure: LocalizedError {
-        case invalidResponse, unavailable, loginRequired, storage, server(String)
+        case invalidResponse, unavailable, loginRequired, verificationRequired, storage, server(String)
         var errorDescription: String? {
             switch self {
             case .invalidResponse: "喜马拉雅返回了无法读取的数据。"
             case .unavailable: "喜马拉雅未提供可播放的音频。"
             case .loginRequired: "请在「账号」中登录喜马拉雅；如果已登录，请更新登录状态。"
+            case .verificationRequired: "喜马拉雅没有放行本次网页请求（407）。这并不表示账号已退出。"
             case .storage: "无法安全保存登录状态，请重试。"
             case .server(let message): message
             }
@@ -78,7 +79,7 @@ actor APIClient {
         guard let result = try JSONSerialization.jsonObject(with: bytes) as? Object else { throw Failure.invalidResponse }
         if result["ret"] as? Int == 401 || result["isNeedLogin"] as? Bool == true { throw Failure.loginRequired }
         if result["ret"] as? Int == 407 {
-            throw Failure.server("网站要求额外的会话验证。请在「账号」中更新网页登录后重试。")
+            throw Failure.verificationRequired
         }
         guard result["ret"] as? Int == 200 else {
             throw Failure.server(result["msg"] as? String ?? "喜马拉雅未接受请求。")
@@ -146,7 +147,25 @@ actor APIClient {
         var page = 1
         while true {
             try Task.checkCancellation()
-            let data = try await request("album/v1/getTracksList", ["albumId": String(id), "pageNum": String(page), "pageSize": "30", "sort": "0"])
+            let data: Object
+            do {
+                data = try await request("album/v1/getTracksList", ["albumId": String(id), "pageNum": String(page), "pageSize": "30", "sort": "0"])
+            } catch Failure.verificationRequired {
+                // A publisher's public podcast feed is a separate, optional catalog.
+                let url = origin.appending(path: "album/\(id).xml")
+                let feedSession = URLSession(configuration: .ephemeral)
+                defer { feedSession.finishTasksAndInvalidate() }
+                let (bytes, response) = try await feedSession.data(from: url)
+                guard generation == current else { throw CancellationError() }
+                try Task.checkCancellation()
+                guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
+                if [204, 404].contains(http.statusCode) {
+                    throw Failure.server("喜马拉雅未放行这张专辑的网页目录（407），也没有提供公开播客订阅。重复登录不一定能解决。")
+                }
+                guard http.statusCode == 200 else { throw Failure.server("公开订阅请求失败（HTTP \(http.statusCode)）。") }
+                chapters = try PodcastDirectory.chapters(from: bytes)
+                break
+            }
             guard generation == current else { throw CancellationError() }
             guard let rows = data["tracks"] as? [Object], let total = data["trackTotalCount"] as? Int,
                   let size = data["pageSize"] as? Int, size > 0 else { throw Failure.invalidResponse }
