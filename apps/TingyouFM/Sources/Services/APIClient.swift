@@ -43,6 +43,7 @@ actor APIClient {
         let candidate = Self.makeSession(cookies: scoped)
         do {
             _ = try await request("my/getCurrentUserInfo", using: candidate)
+            try Task.checkCancellation()
             try WebLoginKeychain.write(candidate.configuration.httpCookieStorage?.cookies ?? scoped)
         } catch {
             candidate.invalidateAndCancel()
@@ -51,6 +52,46 @@ actor APIClient {
         session.invalidateAndCancel()
         session = candidate
         clearChapterCache()
+    }
+
+    /// Use a separate cookie jar until the user confirms the QR on their phone.
+    func scanLogin(show: @Sendable (Data) async -> Void) async throws {
+        let candidate = Self.makeSession(cookies: [])
+        defer { candidate.finishTasksAndInvalidate() }
+        let passport = URL(string: "https://passport.ximalaya.com/web/qrCode")!
+        let url = passport.appending(path: "gen").appending(queryItems: [
+            .init(name: "level", value: "L"), .init(name: "source", value: "ximalaya-web")
+        ])
+        let info = try await json(url, using: candidate)
+        guard info["ret"] as? Int == 0, let id = info["qrId"] as? String,
+              !id.isEmpty, id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }),
+              let image = info["img"] as? String, let bytes = Data(base64Encoded: image) else {
+            throw Failure.server("无法获取登录二维码。")
+        }
+        await show(bytes)
+        let deadline = Date().addingTimeInterval(180)
+        while Date() < deadline {
+            try await Task.sleep(for: .seconds(2))
+            let check = passport.appending(path: "check/\(id)/\(Int64(Date().timeIntervalSince1970 * 1000))")
+            let response = try await json(check, using: candidate)
+            let cookies = candidate.configuration.httpCookieStorage?.cookies ?? []
+            if response["ret"] as? Int == 0, cookies.contains(where: { $0.name == "1&_token" && !$0.value.isEmpty }) {
+                try Task.checkCancellation()
+                try await useLogin(cookies)
+                return
+            }
+        }
+        throw Failure.server("二维码已过期，请重新获取。")
+    }
+
+    private func json(_ url: URL, using session: URLSession, referer: URL? = nil) async throws -> Object {
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.setValue(referer?.absoluteString, forHTTPHeaderField: "Referer")
+        let (bytes, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else { throw Failure.server("喜马拉雅请求失败（HTTP \(http.statusCode)）。") }
+        guard let data = try JSONSerialization.jsonObject(with: bytes) as? Object else { throw Failure.invalidResponse }
+        return data
     }
 
     func clearChapterCache() {
@@ -151,6 +192,13 @@ actor APIClient {
             do {
                 data = try await request("album/v1/getTracksList", ["albumId": String(id), "pageNum": String(page), "pageSize": "30", "sort": "0"])
             } catch Failure.verificationRequired {
+                do {
+                    chapters = try await mobileChapters(id, generation: current)
+                    break
+                } catch {
+                    try Task.checkCancellation()
+                    guard generation == current else { throw CancellationError() }
+                }
                 // A publisher's public podcast feed is a separate, optional catalog.
                 let url = origin.appending(path: "album/\(id).xml")
                 let feedSession = URLSession(configuration: .ephemeral)
@@ -183,16 +231,86 @@ actor APIClient {
         return chapters
     }
 
+    private func mobileChapters(_ id: Int64, generation expected: UUID) async throws -> [Chapter] {
+        let endpoint = URL(string: "https://mobile.ximalaya.com/mobile/v1/album/track/ts-0")!
+        var chapters: [Chapter] = []
+        var seen = Set<Int64>()
+        var page = 1
+        while true {
+            try Task.checkCancellation()
+            let url = endpoint.appending(queryItems: [
+                .init(name: "albumId", value: String(id)), .init(name: "pageId", value: String(page)),
+                .init(name: "pageSize", value: "100"), .init(name: "isAsc", value: "true")
+            ])
+            let result = try await json(url, using: session)
+            guard generation == expected else { throw CancellationError() }
+            guard result["ret"] as? Int == 0, let data = result["data"] as? Object,
+                  let rows = data["list"] as? [Object], let lastPage = data["maxPageId"] as? Int else {
+                throw Failure.invalidResponse
+            }
+            for row in rows {
+                guard let track = (row["trackId"] as? NSNumber)?.int64Value, let title = row["title"] as? String,
+                      seen.insert(track).inserted else { throw Failure.invalidResponse }
+                chapters.append(Chapter(id: track, index: chapters.count + 1, title: title, duration: row["duration"] as? Int, creatorType: nil, creatorId: nil))
+            }
+            if page >= lastPage { return chapters }
+            guard !rows.isEmpty else { throw Failure.invalidResponse }
+            page += 1
+        }
+    }
+
     func playURL(trackID: Int64) async throws -> URL {
+        if hasSavedLogin {
+            do { return try await accountPlayURL(trackID: trackID) }
+            catch {
+                try Task.checkCancellation()
+                let accountError = error
+                // The web endpoint makes its own entitlement check (canPlay).
+                do { return try await webPlayURL(trackID: trackID) }
+                catch { throw accountError }
+            }
+        }
+        return try await webPlayURL(trackID: trackID)
+    }
+
+    private func accountPlayURL(trackID: Int64) async throws -> URL {
+        let stamp = Int64(Date().timeIntervalSince1970 * 1000)
+        let endpoint = origin.appending(path: "mobile-playpage/track/v3/baseInfo/\(stamp)").appending(queryItems: [
+            .init(name: "device", value: "www2"), .init(name: "trackQualityLevel", value: "2"),
+            .init(name: "trackId", value: String(trackID))
+        ])
+        let result = try await json(endpoint, using: session, referer: origin.appending(path: "sound/\(trackID)"))
+        switch result["ret"] as? Int {
+        case 0:
+            guard let info = result["trackInfo"] as? Object else { throw Failure.invalidResponse }
+            guard info["isAuthorized"] as? Bool == true else { throw Failure.server("当前账号未获本集播放权限。") }
+            let formats = info["playUrlList"] as? [Object] ?? []
+            for format in formats {
+                if let value = format["url"] as? String, let url = secureAudioURL(value) { return url }
+            }
+            if !formats.isEmpty { throw Failure.server("账号已获授权，但平台返回的音源格式不能直接交给原生播放器。") }
+        case 50: throw Failure.loginRequired
+        case -3: throw Failure.unavailable
+        default:
+            throw Failure.server("平台未接受登录播放请求（业务码 \(result["ret"] as? Int ?? -1)）。")
+        }
+        throw Failure.unavailable
+    }
+
+    private func webPlayURL(trackID: Int64) async throws -> URL {
         let data = try await request("play/tracks", ["trackIds": String(trackID)])
         guard let rows = data["tracksForAudioPlay"] as? [Object],
               let row = rows.first(where: { ($0["trackId"] as? NSNumber)?.int64Value == trackID }),
               row["canPlay"] as? Bool == true, let src = row["src"] as? String,
-              var url = URLComponents(string: src), ["https", "http"].contains(url.scheme ?? ""),
-              url.host != nil, url.user == nil, url.password == nil else { throw Failure.unavailable }
+              let url = secureAudioURL(src) else { throw Failure.unavailable }
+        return url
+    }
+
+    private func secureAudioURL(_ src: String) -> URL? {
+        guard var url = URLComponents(string: src), ["https", "http"].contains(url.scheme ?? ""),
+              url.host != nil, url.user == nil, url.password == nil else { return nil }
         url.scheme = "https"
-        guard let result = url.url else { throw Failure.unavailable }
-        return result
+        return url.url
     }
 }
 
