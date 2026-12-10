@@ -17,7 +17,7 @@ concurrency:
 jobs:
   build:
     # Standard runner; no larger/paid runner, secrets or Apple account.
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,3 +54,4 @@ jobs:
       - name: Failure guidance
         if: failure()
         run: echo '::error::Build failed. Inspect Build and validate and artifact build.log; see docs/TROUBLESHOOTING.md. No installable IPA is promised on failure.'
+
