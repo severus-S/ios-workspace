@@ -21,13 +21,15 @@ def main():
     assert platform.system() == 'Darwin', 'Xcode build requires macOS; use GitHub Actions from Windows'
     folder, c = config(a.app)
     project = generate(a.app)
+    if c.get('testPackage'):
+        run(['swift', 'test', '--package-path', folder])
     work = ROOT / 'build' / a.app
     out = ROOT / 'artifacts' / a.app
     out.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
     run(['xcodebuild', '-version'])
     run(['xcodebuild', '-showsdks'])
-    build = os.environ.get('GITHUB_RUN_NUMBER', '1')
+    build = str(c.get('buildNumber', os.environ.get('GITHUB_RUN_NUMBER', '1')))
     run(['xcodebuild', '-project', project, '-target', a.app, '-configuration', 'Release', '-sdk', 'iphoneos', '-arch', 'arm64', f'CONFIGURATION_BUILD_DIR={work / "products"}', f'OBJROOT={work / "obj"}', 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'CODE_SIGN_IDENTITY=', f'CURRENT_PROJECT_VERSION={build}', 'build'])
     app = work / 'products' / f'{a.app}.app'
     assert app.is_dir(), 'Xcode produced no app'
@@ -47,7 +49,7 @@ def main():
     ipa = out / f'{a.app}-unsigned.ipa'
     ipa.unlink(missing_ok=True)
     run(['ditto', '-c', '-k', '--keepParent', payload, ipa])
-    result = validate(ipa, c['bundleId'])
+    result = validate(ipa, c['bundleId'], keyboard=c.get('keyboardExtension', False))
     result.update(commit=os.environ.get('GITHUB_SHA', ''), runId=os.environ.get('GITHUB_RUN_ID', ''), unsignedBuild=True, validation='structure/plist/Mach-O/codesign unsigned check; installation not tested')
     (out / 'manifest.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     (out / 'SHA256SUMS').write_text(f"{result['sha256']}  {ipa.name}\n", encoding='utf-8')
